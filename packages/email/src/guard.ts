@@ -44,11 +44,34 @@ function assertHeaders(
   }
 }
 
+/** Every modeled value that ends up in a message header or an attachment's MIME headers. */
+function modeledValues(message: EmailMessage): (string | undefined)[] {
+  return [
+    message.subject,
+    message.from.name,
+    message.from.email,
+    message.replyTo,
+    ...message.to,
+    ...(message.cc ?? []),
+    ...(message.bcc ?? []),
+    ...(message.attachments ?? []).flatMap((attachment) => [
+      attachment.filename,
+      attachment.contentType,
+    ]),
+  ];
+}
+
+function assertModeledValues(message: EmailMessage): void {
+  for (const value of modeledValues(message)) {
+    if (value !== undefined && UNSAFE_VALUE.test(value)) {
+      throw EmailError.InvalidHeader();
+    }
+  }
+}
+
 export function assertEmailMessage(message: EmailMessage): void {
   if (blanks(message.to)) throw EmailError.InvalidRecipient();
-  if (message.from.name !== undefined && UNSAFE_VALUE.test(message.from.name)) {
-    throw EmailError.InvalidHeader();
-  }
+  assertModeledValues(message);
   const text = message.text?.trim() ?? '';
   const html = message.html?.trim() ?? '';
   if (text === '' && html === '') throw EmailError.InvalidMessage();

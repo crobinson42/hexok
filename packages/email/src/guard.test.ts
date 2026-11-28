@@ -62,14 +62,51 @@ describe('assertEmailMessage headers', () => {
     );
   });
 
-  it.each(['Ada\r\nBcc: x@example.com', 'Ada\nLovelace', 'Ada\0'])(
-    'rejects a from name with a line break or NUL: %j',
-    (name) => {
-      expect(() =>
-        assertEmailMessage(
-          message({ from: { email: 'from@example.com', name } }),
-        ),
-      ).toThrow(EmailError.InvalidHeader());
-    },
-  );
+  const unsafe = ['a\r\nBcc: x@example.com', 'a\rb', 'a\nb', 'a\0b'];
+  const attachment = {
+    data: Buffer.from('x'),
+    filename: 'a.txt',
+    contentType: 'text/plain',
+  };
+
+  describe.each<[string, (value: string) => Partial<EmailMessage>]>([
+    ['subject', (subject) => ({ subject })],
+    ['from.name', (name) => ({ from: { email: 'from@example.com', name } })],
+    ['from.email', (email) => ({ from: { email } })],
+    ['replyTo', (replyTo) => ({ replyTo })],
+    ['to', (to) => ({ to: ['a@example.com', to] })],
+    ['cc', (cc) => ({ cc: ['a@example.com', cc] })],
+    ['bcc', (bcc) => ({ bcc: ['a@example.com', bcc] })],
+    [
+      'an attachment filename',
+      (filename) => ({ attachments: [{ ...attachment, filename }] }),
+    ],
+    [
+      'an attachment contentType',
+      (contentType) => ({ attachments: [{ ...attachment, contentType }] }),
+    ],
+  ])('%s', (_field, patch) => {
+    it.each(unsafe)('rejects a line break or NUL: %j', (value) => {
+      expect(() => assertEmailMessage(message(patch(value)))).toThrow(
+        EmailError.InvalidHeader(),
+      );
+    });
+  });
+
+  it('accepts every modeled field without one, and line breaks in the bodies', () => {
+    expect(() =>
+      assertEmailMessage(
+        message({
+          from: { email: 'from@example.com', name: 'Ada Lovelace' },
+          replyTo: 'reply@example.com',
+          cc: ['cc@example.com'],
+          bcc: ['bcc@example.com'],
+          subject: 'Re: caf\u00e9\tmenu',
+          text: 'one\r\ntwo',
+          html: '<p>one</p>\n<p>two</p>',
+          attachments: [attachment],
+        }),
+      ),
+    ).not.toThrow();
+  });
 });

@@ -166,6 +166,28 @@ describe('MailgunEmailSender', () => {
     expect(sent.from).toBe(expected);
   });
 
+  it('refuses a replyTo with a line break before it calls Mailgun', async () => {
+    let calls = 0;
+    const sender = new MailgunEmailSender({
+      domain: 'example.com',
+      client: {
+        messages: {
+          create: async () => {
+            calls += 1;
+            return { id: 'sent' };
+          },
+        },
+      },
+    });
+    await expect(
+      sender.send({
+        ...message,
+        replyTo: 'a@example.com\r\nBcc: b@example.com',
+      }),
+    ).rejects.toMatchObject({ code: 'InvalidHeader' });
+    expect(calls).toBe(0);
+  });
+
   it('does not retry and maps status codes', async () => {
     let calls = 0;
     const client: MailgunLike = {

@@ -92,6 +92,8 @@ Every change to a published package needs a changeset in `.changeset/`. Examples
 
 A patch release does not raise the range of the packages that depend on it. A raised range can leave an application with two copies of a package when it upgrades only the dependent one. When a package needs a fix from a newer patch of another, raise that range by hand in the same change and say so in the changeset. A minor or major release still updates the range.
 
+A minor of a 0.x port package, or a major of any port package or `hexok`, is outside the caret range of the packages that depend on it. Changesets gives those packages only a patch, so a routine update could install a second copy of the port. In the same change, add a changeset for each published package that depends on it: major when its version is 1.0.0 or later, minor when it is 0.x. Say in each one which packages to upgrade together.
+
 The Release workflow opens the "Version Packages" pull request and publishes to npm. Do not run `version-packages` or `release` by hand.
 
 ## Keeping things in step

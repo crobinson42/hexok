@@ -90,6 +90,8 @@ Every change to a published package needs a changeset in `.changeset/`. Examples
 `EventHandler` instances carry `token` and `event`, the same values as the statics.
 ```
 
+A patch release does not raise the range of the packages that depend on it. A raised range can leave an application with two copies of a package when it upgrades only the dependent one. When a package needs a fix from a newer patch of another, raise that range by hand in the same change and say so in the changeset. A minor or major release still updates the range.
+
 The Release workflow opens the "Version Packages" pull request and publishes to npm. Do not run `version-packages` or `release` by hand.
 
 ## Keeping things in step

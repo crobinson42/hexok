@@ -81,6 +81,9 @@ function emailKind(error: unknown): 'rejected' | 'unavailable' | undefined {
   return undefined;
 }
 
+/** The SDK sends the key as an HTTP header. A header value cannot hold these characters. */
+const UNSAFE_KEY = /[^\t\x20-\x7e\x80-\xff]/;
+
 /** RFC 5322 specials. A display name with one must be a quoted-string. */
 const SPECIALS = /[()<>[\]:;@\\,."]/;
 
@@ -169,6 +172,9 @@ export class ResendEmailSender extends Adapter(EmailSender) {
 
   async send(message: EmailMessage): Promise<{ id: string }> {
     assertEmailMessage(message);
+    if (message.idempotencyKey && UNSAFE_KEY.test(message.idempotencyKey)) {
+      throw EmailError.Rejected('Email idempotency key is not allowed');
+    }
     const payload: ResendEmailPayload = {
       ...emailBody(message),
       from: formatFrom(message),

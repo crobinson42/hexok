@@ -240,6 +240,78 @@ describe('ResendEmailSender', () => {
     expect(calls).toBe(0);
   });
 
+  it.each([
+    'key\r1',
+    'key\n1',
+    'key-1\n',
+    'key\u00001',
+    'key\u00011',
+    'key\u001f1',
+    'key\u007f1',
+    'keyĀ1',
+    'key\u{1f600}1',
+  ])(
+    'rejects an idempotency key a header cannot carry: %j',
+    async (idempotencyKey) => {
+      const logger = spyLogger();
+      let sends = 0;
+      let parks = 0;
+      const sender = new ResendEmailSender({
+        client: {
+          emails: {
+            async send() {
+              sends += 1;
+              return { data: { id: 'sent' }, error: null };
+            },
+          },
+        },
+        logger,
+        quarantine: {
+          async park() {
+            parks += 1;
+            return { id: 'parked' };
+          },
+        },
+        retry: noWait,
+      });
+      await expect(
+        sender.send({ ...base, idempotencyKey }),
+      ).rejects.toMatchObject({
+        code: 'Rejected',
+        message: 'Email idempotency key is not allowed',
+      });
+      expect({ sends, parks, logs: logger.calls }).toEqual({
+        sends: 0,
+        parks: 0,
+        logs: [],
+      });
+    },
+  );
+
+  it.each([
+    'post.published:post-1:sub-1',
+    'key\t1',
+    'key 1',
+    'key~1',
+    'key\u00801',
+    'keyé1',
+    'keyÿ1',
+  ])('passes the idempotency key to Resend: %j', async (idempotencyKey) => {
+    const keys: unknown[] = [];
+    const sender = new ResendEmailSender({
+      client: {
+        emails: {
+          async send(_payload, options) {
+            keys.push(options?.idempotencyKey);
+            return { data: { id: 'sent' }, error: null };
+          },
+        },
+      },
+    });
+    await sender.send({ ...base, idempotencyKey });
+    expect(keys).toEqual([idempotencyKey]);
+  });
+
   it('sends attachments', async () => {
     let payload: unknown;
     const client: ResendLike = {

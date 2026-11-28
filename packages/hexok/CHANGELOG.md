@@ -1,5 +1,11 @@
 # hexok
 
+## 2.2.10
+
+### Patch Changes
+
+- [#50](https://github.com/crobinson42/hexok/pull/50) [`9b60d6c`](https://github.com/crobinson42/hexok/commit/9b60d6c7c33210bbda0c01da7efc15efa4f60ce1) Thanks [@crobinson42](https://github.com/crobinson42)! - The skill says that `Errors(...).is` and `instanceof` match only errors from the same installed copy of the catalog class.
+
 ## 2.2.9
 
 ### Patch Changes

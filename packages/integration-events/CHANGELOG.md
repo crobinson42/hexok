@@ -1,5 +1,11 @@
 # @hexok/integration-events
 
+## 0.2.3
+
+### Patch Changes
+
+- [#52](https://github.com/crobinson42/hexok/pull/52) [`dfccf36`](https://github.com/crobinson42/hexok/commit/dfccf36de76a705f1868723819eedf894777d2c6) Thanks [@crobinson42](https://github.com/crobinson42)! - `IntegrationSubscriber` parks and drops data the message schema rejects when the contract package has its own copy of `hexok`. Before, the error went back to the queue as a failed delivery, and nothing was logged or parked by the subscriber. It now also matches an `Error` named `CodedError` with code `VALIDATION`. Other errors still follow the queue's retry rules.
+
 ## 0.2.2
 
 ### Patch Changes

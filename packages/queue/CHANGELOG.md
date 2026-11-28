@@ -1,5 +1,11 @@
 # @hexok/queue
 
+## 2.0.1
+
+### Patch Changes
+
+- [#54](https://github.com/crobinson42/hexok/pull/54) [`b72b769`](https://github.com/crobinson42/hexok/commit/b72b769700ad93a929dcdfd9c4e520c854326864) Thanks [@crobinson42](https://github.com/crobinson42)! - The README says which adapter versions support `sensitive`. The 0.1 adapters ignore it. `@hexok/sms-twilio` 0.1 parks the body of a sensitive message.
+
 ## 2.0.0
 
 ### Major Changes

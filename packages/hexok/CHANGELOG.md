@@ -1,5 +1,11 @@
 # hexok
 
+## 2.2.11
+
+### Patch Changes
+
+- [#52](https://github.com/crobinson42/hexok/pull/52) [`f320d2a`](https://github.com/crobinson42/hexok/commit/f320d2aadd1c4f44ca7067d26d293cf2b5f3c753) Thanks [@crobinson42](https://github.com/crobinson42)! - The skill says that `instanceof CodedError` matches only errors from the same copy of `hexok`. The `Port` comment and the skill say that TypeScript does not tell apart two ports with the same members.
+
 ## 2.2.10
 
 ### Patch Changes

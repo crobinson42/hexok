@@ -247,7 +247,7 @@ export class IntegrationSubscriber<C extends ContractDefinition> {
     try {
       event = message.parse(envelope.data);
     } catch (error) {
-      if (error instanceof CodedError && error.code === 'VALIDATION') {
+      if (isCodedError(error) && error.code === 'VALIDATION') {
         await this.#reject(plan, delivery, error);
         return 'drop';
       }
@@ -271,10 +271,9 @@ export class IntegrationSubscriber<C extends ContractDefinition> {
         operation: 'deliver',
         subject: `${topic}:${delivery.id}`,
         payload: delivery.payload,
-        error:
-          error instanceof CodedError
-            ? { name: error.name, message: error.message, code: error.code }
-            : { name: error.name, message: error.message },
+        error: isCodedError(error)
+          ? { name: error.name, message: error.message, code: error.code }
+          : { name: error.name, message: error.message },
         attempts: delivery.deliveries,
         occurredAt: new Date(),
         context: { group },
@@ -288,6 +287,17 @@ export class IntegrationSubscriber<C extends ContractDefinition> {
       throw failure;
     }
   }
+}
+
+/** A contract package can install its own copy of hexok. `instanceof` is false for that copy's errors. */
+function isCodedError(error: unknown): error is CodedError {
+  if (error instanceof CodedError) return true;
+  return (
+    error instanceof Error &&
+    error.name === 'CodedError' &&
+    'code' in error &&
+    typeof error.code === 'string'
+  );
 }
 
 function groupKey(topic: string, group: string): string {

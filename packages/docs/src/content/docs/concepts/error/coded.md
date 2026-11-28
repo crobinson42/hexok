@@ -35,6 +35,8 @@ try {
 }
 ```
 
+`instanceof CodedError` matches only errors from the same copy of `hexok`. An application can install two copies, such as when it pins `hexok` and a package it uses needs a newer one. Check that the application has one copy. `error.name` and `error.code` do not depend on the copy.
+
 The same error is thrown by a [Schema](/hexok/concepts/schema/) `parse`, an [Entity](/hexok/concepts/entity/) `create`, `parse`, writing `set`, or `validate`, an [Event](/hexok/concepts/event/) `parse`, and [`EventCatalog.parse`](/hexok/concepts/event-catalog/) when the payload schema rejects the message.
 
 ## API

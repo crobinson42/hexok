@@ -58,6 +58,6 @@ A port is a job with more than one implementation. Shared policy that has one co
 | `PostRepository.token` | The name you passed in. |
 | Methods you declare | The contract. Mark them `abstract`. A subclass that leaves one unimplemented is a compile error. |
 
-Each `Port(...)` call is its own class, with its own nominal identity. A class with the same method names is a different type. Extend one port. A second seam is a second `Port(...)` and a second class.
+Each `Port(...)` call is its own class. A class that has the same methods but does not extend a port does not match its type. TypeScript does not tell apart two ports with the same members. Extend one port. A second seam is a second `Port(...)` and a second class.
 
 The adapter reuses this token. `InMemoryPosts.token` is `'PostRepository'` when `InMemoryPosts` extends `Adapter(PostRepository)`.

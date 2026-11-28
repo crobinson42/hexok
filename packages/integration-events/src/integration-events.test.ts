@@ -590,6 +590,73 @@ describe('IntegrationSubscriber', () => {
     });
   });
 
+  describe('when `parse` throws an error that is not this copy of CodedError', () => {
+    class Imported extends Message('imported', 1, z.object({})) {
+      static failure: Error;
+      static override parse(): never {
+        throw Imported.failure;
+      }
+    }
+    class Imports extends Contract('imports', { all: [Imported] }) {}
+    class SyncImported extends EventHandler('sync-imported', Imported) {
+      async handle(): Promise<void> {}
+    }
+
+    const deliver = async (failure: Error): Promise<void> => {
+      Imported.failure = failure;
+      const imports = new IntegrationSubscriber(Imports, {
+        queue,
+        service: 'crm',
+        quarantine: {
+          park: async (input) => {
+            parked.push(input);
+            return { id: 'q_1' };
+          },
+        },
+      });
+      await imports.subscribe({
+        maxDeliveries: 5,
+        handlers: [new SyncImported()],
+      });
+      await queue.publish('imports.all', {
+        specversion: '1.0',
+        id: 'evt_1',
+        source: 'imports',
+        type: 'imported',
+        version: 1,
+        time: time.toISOString(),
+        data: {},
+      });
+    };
+
+    it('parks and drops a schema rejection from another copy of hexok', async () => {
+      const rejection = Object.assign(new Error('rejected'), {
+        name: 'CodedError',
+        code: 'VALIDATION',
+      });
+      expect(rejection).not.toBeInstanceOf(CodedError);
+
+      await deliver(rejection);
+
+      expect(queue.deliveries[0]?.disposition).toBe('drop');
+      expect(parked[0]?.error).toEqual({
+        name: 'CodedError',
+        message: 'rejected',
+        code: 'VALIDATION',
+      });
+    });
+
+    it.each([
+      ['CodedError', 'OTHER'],
+      ['AppError', 'VALIDATION'],
+    ])('leaves a %s with code %s to the queue', async (name, code) => {
+      await deliver(Object.assign(new Error('failed'), { name, code }));
+
+      expect(queue.deliveries[0]?.disposition).toBe('threw');
+      expect(parked).toEqual([]);
+    });
+  });
+
   it('logs and drops with no quarantine sink', async () => {
     const unparked = new IntegrationSubscriber(Billing, {
       queue,

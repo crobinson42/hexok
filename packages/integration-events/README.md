@@ -8,6 +8,8 @@ A domain event is internal to one application and changes with it. An integratio
 
 The producing product owns the contract. The contract file imports `@hexok/integration-events`, a schema library, and nothing else from the product. Consumers import it from a package the producer publishes, from a shared workspace, or from a copy.
 
+A published contract package depends on `@hexok/integration-events`. Keep its range compatible with the consumer's, and check that the consumer has one copy of `hexok`. The subscriber also recognizes a schema rejection from another copy of `hexok`. The application's own `instanceof CodedError` checks do not.
+
 ```ts
 import { Contract, Message } from '@hexok/integration-events';
 import { z } from 'zod';

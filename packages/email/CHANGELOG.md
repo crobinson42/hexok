@@ -1,5 +1,11 @@
 # @hexok/email
 
+## 0.3.3
+
+### Patch Changes
+
+- [#47](https://github.com/crobinson42/hexok/pull/47) [`47e243c`](https://github.com/crobinson42/hexok/commit/47e243ca9f21951bb6054ca95f44bc6f03506bfe) Thanks [@crobinson42](https://github.com/crobinson42)! - The `InvalidHeader` message from `assertEmailMessage` names the refused field, such as `subject`, `from.name`, or `attachments.filename`. For a custom header it says `headers`. It never holds a value or a custom header name. The code is still `InvalidHeader`.
+
 ## 0.3.2
 
 ### Patch Changes

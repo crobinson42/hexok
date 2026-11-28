@@ -1,5 +1,11 @@
 # @hexok/webhooks
 
+## 0.1.1
+
+### Patch Changes
+
+- [#50](https://github.com/crobinson42/hexok/pull/50) [`9b60d6c`](https://github.com/crobinson42/hexok/commit/9b60d6c7c33210bbda0c01da7efc15efa4f60ce1) Thanks [@crobinson42](https://github.com/crobinson42)! - The README says webhooks needs an adapter of `@hexok/queue` 2, such as `@hexok/queue-redis` 2. With `@hexok/queue-redis` 1, a failed delivery is lost without a retry, an error log, or a parked record.
+
 ## 0.1.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @hexok/email-resend
 
+## 1.1.3
+
+### Patch Changes
+
+- [#48](https://github.com/crobinson42/hexok/pull/48) [`094e6a3`](https://github.com/crobinson42/hexok/commit/094e6a399ba36d942115d8979d2ef78c4f907620) Thanks [@crobinson42](https://github.com/crobinson42)! - An `idempotencyKey` that cannot be sent as an HTTP header throws `Rejected` before any call to Resend. These are keys with an ASCII control character other than tab, such as a line break, or a character above U+00FF. Most of them failed as `Unavailable`, which was parked and looked temporary. A line break at the start or end was trimmed, so two keys could become the same key.
+
 ## 1.1.2
 
 ### Patch Changes

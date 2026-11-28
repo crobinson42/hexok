@@ -67,6 +67,8 @@ Call the member. `BlogError.BlankTitle()` uses the catalog message. `BlogError.B
 
 `instanceof BlogError` is the same catalog check as `is`. `is` is what narrows the union so `match` and `code` see each member.
 
+Both match only errors from the same copy of the catalog class. An application can install two copies of a port package, such as when it upgrades an adapter and not its port. `is` is then false for the adapter's errors, and TypeScript may not report it. `error.catalog` and `error.code` do not depend on the copy. Upgrade a port and its adapters together, and check that the application has one copy of the port.
+
 Calls depend on whether the [definition](/hexok/concepts/error/map/) has a `data` schema:
 
 | Definition | Calls |

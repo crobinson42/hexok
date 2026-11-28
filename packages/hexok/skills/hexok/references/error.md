@@ -98,6 +98,8 @@ The message on the returned error keeps the literal you passed, including a temp
 
 `instanceof BlogError` is the same catalog check as `is`. `is` is what narrows the union so `match` and `code` see each member.
 
+Both match only errors from the same copy of the catalog class. An application can install two copies of a port package, such as when it upgrades an adapter and not its port. `is` is then false for the adapter's errors, and TypeScript may not report it. `error.catalog` and `error.code` do not depend on the copy. Upgrade a port and its adapters together, and check that the application has one copy of the port.
+
 ## Coded error
 
 A coded error is a failure identified by a `code` string, with a message and an optional payload. Schema checks throw one whose code is `VALIDATION`. Application refusals use the catalog.

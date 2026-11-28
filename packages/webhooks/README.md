@@ -1,6 +1,6 @@
 # @hexok/webhooks
 
-Outbound webhooks. Install with `npm i @hexok/webhooks`. Payloads, headers, and signatures follow [Standard Webhooks](https://www.standardwebhooks.com/). Delivery runs on the `@hexok/queue` port, on any adapter that supports `delayMs` and retry results, such as `@hexok/queue-redis`.
+Outbound webhooks. Install with `npm i @hexok/webhooks`. Payloads, headers, and signatures follow [Standard Webhooks](https://www.standardwebhooks.com/). Delivery runs on the `@hexok/queue` port, on any adapter of `@hexok/queue` 2 that supports `delayMs` and retry results, such as `@hexok/queue-redis` 2. `@hexok/queue-redis` 1 type-checks as the queue but does not support them. It acknowledges a retry result without publishing the replacement, so a failed delivery is not retried, no error is logged, and nothing is parked.
 
 The package resolves endpoints through a port, signs, sends, retries, and calls typed hooks. Each product stores its own endpoints and its own delivery logs.
 

@@ -222,6 +222,24 @@ describe('ResendEmailSender', () => {
     expect(payload).toMatchObject({ from: expected });
   });
 
+  it('refuses a subject with a line break before it calls Resend', async () => {
+    let calls = 0;
+    const sender = new ResendEmailSender({
+      client: {
+        emails: {
+          send: async () => {
+            calls += 1;
+            return { data: { id: 'sent' }, error: null };
+          },
+        },
+      },
+    });
+    await expect(
+      sender.send({ ...base, subject: 'Hello\r\nthere' }),
+    ).rejects.toMatchObject({ code: 'InvalidHeader' });
+    expect(calls).toBe(0);
+  });
+
   it('sends attachments', async () => {
     let payload: unknown;
     const client: ResendLike = {

@@ -48,7 +48,7 @@ export interface QueueSubscribeOptions<T> {
   readonly handler: QueueHandler<T>;
 }
 
-/** `sensitive` keeps the payload out of quarantine and logs. Use it for one-time codes and reset links. */
+/** `sensitive` keeps the payload out of quarantine and logs. It does not encrypt the payload or remove it from the broker. Use it for one-time codes and reset links. */
 export interface QueuePublishOptions {
   readonly sensitive?: boolean;
   /** Delivers no sooner than this many milliseconds from now. Omitted or 0 publishes now. */

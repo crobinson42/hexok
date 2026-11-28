@@ -65,7 +65,7 @@ export interface RedisQueueConfig {
   readonly batch?: number;
   readonly blockMs?: number;
   readonly maxLen?: number;
-  /** Entries older than this are trimmed from the topics this instance published to. Default one day. */
+  /** Entries older than this are trimmed from the topics this instance published to. The trim is approximate, so older entries can stay. Default one day. */
   readonly retentionMs?: number;
   /**
    * Which streams this instance age-trims. `'published'`, the default, trims only topics it published to, so a consumer never shortens a stream it does not own.

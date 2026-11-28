@@ -1059,6 +1059,24 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue retention', () => {
     await redis.del(key);
   });
 
+  it('maintain does not report a quiet stream whose old entries share a node with a new one', async () => {
+    const keyPrefix = newPrefix();
+    const key = `${keyPrefix}jobs`;
+    const redis = admin();
+    const now = Date.now();
+    await seed(redis, key, 5, now - 2 * HOUR_MS);
+    await seed(redis, key, 1, now);
+    const queue = await started({ keyPrefix });
+
+    const dry = await queue.maintain({ retentionMs: HOUR_MS });
+    expect(dry.trimmed).toEqual(['jobs']);
+
+    const real = await queue.maintain({ dryRun: false, retentionMs: HOUR_MS });
+    expect(await redis.xlen(key)).toBe(6);
+    expect(real.trimmed).toEqual([]);
+    await redis.del(key);
+  });
+
   it('a kept consumer with a pending entry is reported and stays in the group', async () => {
     const keyPrefix = newPrefix();
     const key = `${keyPrefix}jobs`;

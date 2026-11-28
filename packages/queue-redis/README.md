@@ -60,7 +60,7 @@ A handler may return `{ retryInMs, payload? }`. One script acks the entry and ad
 - Once `stop()` or `unsubscribe()` stops waiting, a handler that returns a retry result runs no script. Its entry stays pending for another consumer.
 - A failed script is logged. The entry stays pending and is delivered again after `visibilityMs`.
 
-Trimming can lose entries. `XADD` trims with `MAXLEN ~` only. Age trim is a separate `XTRIM MINID` after each publish and every minute, on the topics this instance published to. Both may delete entries that are still pending.
+Trimming can lose entries. `XADD` trims with `MAXLEN ~` only. Age trim is a separate `XTRIM MINID` after each publish and every minute, on the topics this instance published to. Both may delete entries that are pending or not yet delivered. Both are approximate (`~`). Redis removes whole nodes of entries, and an old entry that shares a node with a newer one stays. A quiet stream can keep entries well past `retentionMs`. `maintain({ retentionMs })` trims the same way.
 
 A consumer does not trim. A queue that only subscribes to a topic never trims that stream, so the publisher's retention decides how long entries stay. A stream with no running publisher is not age-trimmed. Run `maintain({ retentionMs })` for that.
 
@@ -169,7 +169,7 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 | `batch` | `10` | The most entries one `XREADGROUP` or `XAUTOCLAIM` asks for. A call asks for fewer when fewer slots are free. |
 | `blockMs` | `1000` | How long one `XREADGROUP` blocks before it reads again. |
 | `maxLen` | `10000` | The approximate `MAXLEN ~` cap per stream, applied on `XADD`. It keeps memory bounded. |
-| `retentionMs` | `86400000` | Entries older than this are trimmed with `XTRIM MINID`, after each publish and every minute, on the topics this instance published to. One day by default. `maintain()` does not use it. |
+| `retentionMs` | `86400000` | Entries older than this are trimmed with `XTRIM MINID ~`, after each publish and every minute, on the topics this instance published to. One day by default. `maintain()` does not use it. |
 | `trim` | `'published'` | `'published'` age-trims only topics this instance published to. `false` never age-trims, and `MAXLEN ~` on `XADD` still applies. |
 | `encode` | `JSON.stringify` | Turns a payload into the `payload` field. |
 | `decode` | `JSON.parse` | Turns the `payload` field back. A bad entry throws `queue: entry is not JSON` and does not include the text. A failure parks the entry and acks it. |
@@ -212,7 +212,16 @@ An integration test runs this line as a real user and fails if `ACL LOG` records
 
 ## Sensitive messages
 
-`publish(topic, payload, { sensitive: true })` adds a `sensitive` field to the entry. Other entries are unchanged. The handler still gets the payload.
+`publish(topic, payload, { sensitive: true })` adds a `sensitive` field to the entry. Other entries are unchanged. The handler still gets the payload. `sensitive` covers quarantine and the queue's own errors and logs. It does not encrypt the payload or remove it from Redis:
+
+- An ack does not delete the stream entry. The payload stays until a trim removes the entry, which can be well past `retentionMs`.
+- A delayed entry holds its payload in the delayed set until a promote run moves it to the stream. Without a running subscriber, it stays in the set.
+- A `retryInMs` retry is a new entry with its own copy of the payload. The first entry stays in the stream.
+- Removing an entry does not erase it. After an `XDEL` or a trim, its bytes can stay in a stream node that holds other entries, and in persistence files, replicas, and backups.
+
+To keep a secret unreadable in Redis, encrypt it. Encrypt the field before `publish` and decrypt it in the handler, or pass an `encode` that encrypts and a `decode` that decrypts. They cover stream entries, delayed entries, and retries, for every topic of the instance. A message that is not `sensitive` still parks its plain payload after a failed publish or a give-up. The application owns the keys and keeps each one while an entry that needs it can still be delivered. Every publisher and subscriber of a topic needs a matching pair. A `decode` failure acks the entry, so that group loses the message. To add encryption, first deploy a `decode` that reads both forms to every subscriber, then the `encode`.
+
+In quarantine, errors, and logs:
 
 - A failed encode or `XADD` parks `{ sensitive: true }` in place of the payload. Its parked error is `queue: encode failed` or `queue: XADD failed` with the original `name` and `code`.
 - A failed encode rejects with `queue: encode failed` and the original `name` and `code`.
@@ -235,7 +244,7 @@ A parked record's `context` is `{ adapter: 'redis' }`. A `publish()` that reject
 - `0-0` is never treated as old.
 - `topics` limits the run to those topics instead of a scan.
 
-The report lists what was trimmed, removed, destroyed, and deleted. It lists `stuck` groups whose pending entries have no consumer, or belong to an idle consumer. It lists `skipped` keys with a reason.
+The report lists what was trimmed, removed, destroyed, and deleted. `trimmed` lists a topic only when the trim removed entries. A dry run lists a topic whose first entry is older than `retentionMs`, and the real trim may remove nothing from it. It lists `stuck` groups whose pending entries have no consumer, or belong to an idle consumer. It lists `skipped` keys with a reason.
 
 `maintain()` decides from `XINFO`, and Redis can change before it acts. Each removal is one Lua script that checks again and acts in one step. A consumer is removed only while `XPENDING` shows it owns no entry. A group is destroyed only while it has no consumers and nothing pending. A stream is deleted only while it has no groups and its last id is still old, measured on the Redis clock. What a script keeps, and what another run removed first, is not reported as removed, destroyed, or deleted, and is not logged. `unsubscribe()` and `stop()` use the same consumer script. A consumer kept with pending entries, such as one that returned `'retry'`, is left for `XAUTOCLAIM` or a later `maintain()`.
 

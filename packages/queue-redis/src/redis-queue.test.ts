@@ -24,6 +24,7 @@ class FakeRedis extends EventEmitter {
   readonly calls: unknown[][] = [];
   pending: Pending | undefined;
   failTrim = false;
+  trimRemoves = 0;
   failXadd = false;
   failCreate: Error | undefined;
   failXautoclaim: Error | undefined;
@@ -78,7 +79,7 @@ class FakeRedis extends EventEmitter {
   xtrim(...args: unknown[]): Promise<number> {
     this.calls.push(['xtrim', ...args]);
     if (this.failTrim) return Promise.reject(new Error('trim failed'));
-    return Promise.resolve(0);
+    return Promise.resolve(this.trimRemoves);
   }
 
   xgroup(...args: unknown[]): Promise<string> {
@@ -1117,6 +1118,8 @@ describe('RedisQueue commands', () => {
       firstId: old,
     });
 
+    commands.trimRemoves = 2;
+
     const report = await queue.maintain({
       dryRun: false,
       topics: ['jobs'],
@@ -1129,6 +1132,30 @@ describe('RedisQueue commands', () => {
     expect(Number(String(xtrim?.[4]).split('-')[0])).toBeGreaterThanOrEqual(
       now - 1000,
     );
+    await queue.stop();
+  });
+
+  it('maintain does not report a trim that removed nothing', async () => {
+    const old = `${Date.now() - 60_000}-0`;
+    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    await queue.start();
+    const commands = FakeRedis.instances[0];
+    if (!commands) throw new Error('missing commands client');
+    scriptStream(commands, 'hexok:queue:jobs', {
+      length: 3,
+      lastGeneratedId: old,
+      groups: 0,
+      firstId: old,
+    });
+
+    const report = await queue.maintain({
+      dryRun: false,
+      topics: ['jobs'],
+      retentionMs: 1000,
+    });
+
+    expect(commands.calls.some((call) => call[0] === 'xtrim')).toBe(true);
+    expect(report.trimmed).toEqual([]);
     await queue.stop();
   });
 

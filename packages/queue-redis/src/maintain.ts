@@ -35,6 +35,7 @@ export type RedisQueueMaintainSkipReason =
 export interface RedisQueueMaintainReport {
   readonly dryRun: boolean;
   readonly scanned: number;
+  /** Topics that lost entries to the trim. A dry run lists topics whose first entry is old enough, and the trim may remove none of them. */
   readonly trimmed: readonly string[];
   readonly consumersRemoved: readonly {
     readonly topic: string;
@@ -204,16 +205,19 @@ async function processKey(
   }
   const retentionMs = input.options.retentionMs;
   if (retentionMs !== undefined) {
-    const stale =
-      stream.firstId !== undefined &&
-      isOlderThan(stream.firstId, retentionMs, now);
     if (report.dryRun) {
+      const stale =
+        stream.firstId !== undefined &&
+        isOlderThan(stream.firstId, retentionMs, now);
       if (stale) report.trimmed.push(topic);
     } else {
       try {
         const minId = `${now - retentionMs}-0`;
-        await input.run((commands) => commands.xtrim(key, 'MINID', '~', minId));
-        if (stale) report.trimmed.push(topic);
+        const removed = await input.run((commands) =>
+          commands.xtrim(key, 'MINID', '~', minId),
+        );
+        // An approximate trim can remove nothing from a stream whose first entry is stale.
+        if (removed > 0) report.trimmed.push(topic);
       } catch (error) {
         throwIfStopped(error);
         input.logger.error(

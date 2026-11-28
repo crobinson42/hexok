@@ -10,6 +10,15 @@ const message = (patch: Partial<EmailMessage>): EmailMessage => ({
   ...patch,
 });
 
+function refusal(patch: Partial<EmailMessage>): unknown {
+  try {
+    assertEmailMessage(message(patch));
+  } catch (error) {
+    return error;
+  }
+  throw new Error('expected assertEmailMessage to throw');
+}
+
 describe('assertEmailMessage', () => {
   it('rejects empty recipients and a message with neither text nor html', () => {
     expect(() => assertEmailMessage(message({ to: [] }))).toThrow(EmailError);
@@ -57,8 +66,24 @@ describe('assertEmailMessage headers', () => {
     ['a MIME field', { 'Content-Type': 'text/plain' }],
     ['the same name twice', { 'X-Note': 'a', 'x-note': 'b' }],
   ])('rejects %s', (_label, headers) => {
-    expect(() => assertEmailMessage(message({ headers }))).toThrow(
-      EmailError.InvalidHeader(),
+    expect(refusal({ headers })).toMatchObject({
+      code: 'InvalidHeader',
+      message: 'Email header is not allowed: headers',
+      data: undefined,
+    });
+  });
+
+  it.each([
+    ['a refused value', { 'X-Secret-Name': 'secret-value\r\n' }],
+    ['a malformed name', { 'X-Secret-Name\r\nBcc': 'secret-value' }],
+    [
+      'a repeated name',
+      { 'X-Secret-Name': 'secret-value', 'x-secret-name': 'secret-value' },
+    ],
+    ['a modeled name', { 'Reply-To': 'secret-value' }],
+  ])('keeps the name and value out of the error for %s', (_label, headers) => {
+    expect(String(refusal({ headers }))).not.toMatch(
+      /secret|reply-to|bcc|[\r\n]/i,
     );
   });
 
@@ -78,18 +103,22 @@ describe('assertEmailMessage headers', () => {
     ['cc', (cc) => ({ cc: ['a@example.com', cc] })],
     ['bcc', (bcc) => ({ bcc: ['a@example.com', bcc] })],
     [
-      'an attachment filename',
+      'attachments.filename',
       (filename) => ({ attachments: [{ ...attachment, filename }] }),
     ],
     [
-      'an attachment contentType',
+      'attachments.contentType',
       (contentType) => ({ attachments: [{ ...attachment, contentType }] }),
     ],
-  ])('%s', (_field, patch) => {
-    it.each(unsafe)('rejects a line break or NUL: %j', (value) => {
-      expect(() => assertEmailMessage(message(patch(value)))).toThrow(
-        EmailError.InvalidHeader(),
-      );
+  ])('%s', (field, patch) => {
+    it.each(unsafe)('names the field and not the value: %j', (value) => {
+      const error = refusal(patch(value));
+      expect(error).toMatchObject({
+        code: 'InvalidHeader',
+        message: `Email header is not allowed: ${field}`,
+        data: undefined,
+      });
+      expect(String(error)).not.toContain(value);
     });
   });
 

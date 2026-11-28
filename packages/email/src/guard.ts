@@ -24,6 +24,11 @@ function blanks(values: readonly string[] | undefined): boolean {
   return values.every((value) => value.trim() === '');
 }
 
+/** Names the field only. A value or a custom header name can hold a recipient or a secret. */
+function invalidHeader(field: string) {
+  return EmailError.InvalidHeader(`Email header is not allowed: ${field}`);
+}
+
 function assertHeaders(
   headers: Readonly<Record<string, string>> | undefined,
 ): void {
@@ -38,33 +43,38 @@ function assertHeaders(
       MODELED.has(lower) ||
       seen.has(lower)
     ) {
-      throw EmailError.InvalidHeader();
+      throw invalidHeader('headers');
     }
     seen.add(lower);
   }
 }
 
-/** Every modeled value that ends up in a message header or an attachment's MIME headers. */
-function modeledValues(message: EmailMessage): (string | undefined)[] {
-  return [
-    message.subject,
-    message.from.name,
-    message.from.email,
-    message.replyTo,
-    ...message.to,
-    ...(message.cc ?? []),
-    ...(message.bcc ?? []),
-    ...(message.attachments ?? []).flatMap((attachment) => [
-      attachment.filename,
-      attachment.contentType,
-    ]),
-  ];
+/** By field, every modeled value that ends up in a message header or an attachment's MIME headers. */
+function modeledValues(
+  message: EmailMessage,
+): Record<string, readonly (string | undefined)[]> {
+  const attachments = message.attachments ?? [];
+  return {
+    subject: [message.subject],
+    'from.name': [message.from.name],
+    'from.email': [message.from.email],
+    replyTo: [message.replyTo],
+    to: message.to,
+    cc: message.cc ?? [],
+    bcc: message.bcc ?? [],
+    'attachments.filename': attachments.map(({ filename }) => filename),
+    'attachments.contentType': attachments.map(
+      ({ contentType }) => contentType,
+    ),
+  };
 }
 
 function assertModeledValues(message: EmailMessage): void {
-  for (const value of modeledValues(message)) {
-    if (value !== undefined && UNSAFE_VALUE.test(value)) {
-      throw EmailError.InvalidHeader();
+  for (const [field, values] of Object.entries(modeledValues(message))) {
+    if (
+      values.some((value) => value !== undefined && UNSAFE_VALUE.test(value))
+    ) {
+      throw invalidHeader(field);
     }
   }
 }

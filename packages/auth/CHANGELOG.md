@@ -1,5 +1,11 @@
 # @hexok/auth
 
+## 0.1.2
+
+### Patch Changes
+
+- [#43](https://github.com/crobinson42/hexok/pull/43) [`f490b89`](https://github.com/crobinson42/hexok/commit/f490b897288333e34821bf822849cb5c38df1f46) Thanks [@crobinson42](https://github.com/crobinson42)! - The README says how an app ends every session of a user, such as after a password reset. Deleting a list of sessions misses a login in progress. A version stored with the credential and compared in `resolving` does not.
+
 ## 0.1.1
 
 ### Patch Changes

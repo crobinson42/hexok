@@ -126,6 +126,8 @@ try {
 }
 ```
 
+`instanceof CodedError` matches only errors from the same copy of `hexok`. An application can install two copies, such as when it pins `hexok` and a package it uses needs a newer one. Check that the application has one copy. `error.name` and `error.code` do not depend on the copy.
+
 The same error is thrown by `Schema.parse`, entity `create`, `parse`, a writing `set`, or `validate`, `Event.parse`, and `EventCatalog.parse` when the payload schema rejects the message. `Entity.restore` does not validate. The next writing `set`, or an explicit `validate()`, can throw.
 
 | Member | Role |

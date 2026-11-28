@@ -1,7 +1,8 @@
 /**
  * A port is the contract an adapter implements.
  * Extend the returned class and declare the abstract methods of the seam.
- * Each call has its own private brand, so a structural lookalike is not a port.
+ * A class or object that does not extend a port does not match its type.
+ * TypeScript does not tell apart two ports with the same members.
  *
  * ```ts
  * abstract class UserRepository extends Port('UserRepository') {

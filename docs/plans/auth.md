@@ -46,7 +46,7 @@ Each package README is its docs page and states its behavior in full.
 
 ## Not in scope
 
-IdP, OIDC, and JWKS adapters. Login use cases. Cookie and BFF transport, and CSRF. Roles, permissions, and step-up. Refresh tokens. Ending every session of a user, which needs a per-user session index. Password hashing.
+IdP, OIDC, and JWKS adapters. Login use cases. Cookie and BFF transport, and CSRF. Roles, permissions, and step-up. Refresh tokens. Ending every session of a user, which the app does with a version it stores with the credential. A per-user session index misses a login in progress. Password hashing.
 
 ## Billing migration
 

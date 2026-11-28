@@ -112,6 +112,37 @@ Start and stop the store you construct. `Sessions` does not own it.
 
 `MemorySessionStore` takes `{ idleSeconds, absoluteSeconds, now? }`. A record vanishes at the earlier of its two ends, the way a Redis key with a TTL does.
 
+## Ending every session of a user
+
+`close` ends the one session its credential names. The package cannot end every session of a user, such as after a password reset. It does not know which user an identity belongs to, and it does not see the password check.
+
+Deleting a list of the user's sessions is not enough. A login can check the old password, the reset can then delete the sessions, and the login can open its session last. That session is not in the list.
+
+The app stores a random `version` with the credential and compares it on every call.
+
+```ts
+// login: verify returns the version it read together with the hash
+const checked = await passwords.verify(email, password);
+if (!checked.ok) return unauthorized();
+const token = await sessions.open({ userId: checked.value.userId, version: checked.value.version });
+
+// every call
+const auth = resolving(sessions, async ({ userId, version }) => {
+  const current = await passwords.versionOf(userId);
+  if (current === undefined || current !== version) return fail('superseded');
+  return ok({ userId });
+});
+```
+
+- Replace the hash and the version in one write. That write ends the older sessions, so there is no second step that can fail.
+- Read the hash and the version in one read. Open the session with that version. Do not read it again after the check, because a reset may have changed it.
+- Never reuse a version. Refuse when the user has none.
+- Read the current version from the primary store. A cache or a lagging replica accepts an older session until it catches up.
+- When users can also sign in without the password, keep one version per user. Every login reads it before or with its proof and opens the session with it. A reset still replaces it in the same write as the hash.
+- Authenticate every call through `auth`, not `sessions`. Login and logout still use `sessions`.
+
+The check costs one read per call. A call that already passed it runs to its end. A refused record stays in the store until one of its clocks ends it. Adding a required `version` to the identity schema of a `RedisSessionStore` ends the sessions opened without one.
+
 ## Static and dev authenticators
 
 `StaticTokenAuthenticator` maps fixed tokens to identities. It fits service tokens and local development. It keeps a SHA-256 of each token, not the token. A blank token in config throws. A static token cannot be revoked except by restarting without it.
@@ -214,6 +245,7 @@ Login, logout, and the session store go away, because the provider runs them. Th
 - Where credentials are stored and how passwords are checked.
 - Issuing, storing, rotating, and revoking API keys.
 - The login and logout procedures, and rate limits on login.
+- Ending every session of a user.
 - The transport: header, cookie, or message field. A cookie needs a CSRF defense.
 - Mapping refusals to the wire, and logging them.
 - Authorization.

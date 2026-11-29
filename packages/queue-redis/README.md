@@ -219,7 +219,14 @@ An integration test runs this line as a real user and fails if `ACL LOG` records
 - A `retryInMs` retry is a new entry with its own copy of the payload. The first entry stays in the stream.
 - Removing an entry does not erase it. After an `XDEL` or a trim, its bytes can stay in a stream node that holds other entries, and in persistence files, replicas, and backups.
 
-To keep a secret unreadable in Redis, encrypt it. Encrypt the field before `publish` and decrypt it in the handler, or pass an `encode` that encrypts and a `decode` that decrypts. They cover stream entries, delayed entries, and retries, for every topic of the instance. A message that is not `sensitive` still parks its plain payload after a failed publish or a give-up. The application owns the keys and keeps each one while an entry that needs it can still be delivered. Every publisher and subscriber of a topic needs a matching pair. A `decode` failure acks the entry, so that group loses the message. To add encryption, first deploy a `decode` that reads both forms to every subscriber, then the `encode`.
+To keep a secret unreadable in Redis, encrypt it. The application owns the keys and keeps each one while an entry that needs it can still be delivered. Before publishers encrypt, deploy subscribers that read both forms. There are two places to encrypt:
+
+- **Around `publish` and the handler.** Encrypt the payload, or only its secret field, before `publish`, and decrypt it in the handler. The application chooses which messages to encrypt. Both sides know the topic, so the cipher can authenticate it as additional data.
+  - A decrypt error that the handler throws follows `onError`. With the default `'retry'`, the entry is delivered again up to `maxDeliveries`, so a key fixed in that time saves the message. At the ceiling, the entry is acked, and a sensitive one parks without its payload. With `'drop'`, the first error acks the entry and parks nothing.
+  - To allow more time, return `{ retryInMs }` without a `payload`. The new entry keeps the encrypted payload and its delivery count starts at 1. `maxDeliveries` does not limit these retries, so the application must.
+  - When a handler returns `{ retryInMs, payload }`, encrypt that `payload` too. The queue stores it as it is given.
+- **In `encode` and `decode`.** They cover stream entries, delayed entries, and retries, including a replacement `payload`, for every topic of the instance. They do not get the topic or the `sensitive` flag. Every publisher and subscriber of a topic needs a matching pair. A message that is not `sensitive` still parks its plain payload after a failed publish or a give-up.
+  - A `decode` error acks the entry at once. It does not use `onError` or `maxDeliveries`, so that group loses the message. With a wrong key, the subscriber's groups lose every entry it reads and cannot decode, on every topic.
 
 In quarantine, errors, and logs:
 

@@ -1,5 +1,11 @@
 # @hexok/queue
 
+## 2.0.2
+
+### Patch Changes
+
+- [#55](https://github.com/crobinson42/hexok/pull/55) [`546a3f6`](https://github.com/crobinson42/hexok/commit/546a3f654ad42e165b5e901e8456ab36b882a84b) Thanks [@crobinson42](https://github.com/crobinson42)! - The docs say that `sensitive` does not encrypt the payload or remove it from the broker.
+
 ## 2.0.1
 
 ### Patch Changes

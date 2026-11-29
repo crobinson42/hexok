@@ -1,5 +1,11 @@
 # @hexok/queue-redis
 
+## 2.0.1
+
+### Patch Changes
+
+- [#55](https://github.com/crobinson42/hexok/pull/55) [`546a3f6`](https://github.com/crobinson42/hexok/commit/546a3f654ad42e165b5e901e8456ab36b882a84b) Thanks [@crobinson42](https://github.com/crobinson42)! - `maintain({ dryRun: false, retentionMs })` lists a topic in `trimmed` only when the trim removed entries. It used to list any topic whose first entry was old enough, even when the approximate trim removed nothing. The README says that age trims are approximate, how long a `sensitive` payload stays in Redis, and how to encrypt it with `encode` and `decode`.
+
 ## 2.0.0
 
 ### Major Changes

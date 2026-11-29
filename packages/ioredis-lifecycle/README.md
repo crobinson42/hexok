@@ -82,7 +82,18 @@ The lifecycle redacts them in every error that `run()` and `context.run` reject 
 - The quoted arguments are cut from `message` and `stack`.
 - The errors in `previousErrors` of a failed `MULTI` are redacted too.
 
-It is the same error object, so its class, `code`, and stack frames stay. An error without an ioredis `command` is not changed. Two cases are left to the adapter: an error inside a resolved reply, such as a pipeline result, and an error from a command it runs outside `run()`.
+It is the same error object, so its class, `code`, and stack frames stay. An error without an ioredis `command` is not changed. An error from a command the adapter runs outside `run()` is not redacted, unless the lifecycle logs it.
+
+`run()` does not look inside a resolved value. A pipeline's `exec()` resolves with `[error, result]` pairs, and those errors hold arguments. Check the pairs inside the callback. An error thrown there rejects `run()` and is redacted:
+
+```ts
+await lifecycle.run('save', async ({ main }) => {
+  const replies = await main.pipeline().set(key, value).exec();
+  for (const [error] of replies ?? []) if (error) throw error;
+});
+```
+
+In a `MULTI`, an error for one command in a resolved `exec()` has no `command`. Use the same pattern there.
 
 ### Logs
 

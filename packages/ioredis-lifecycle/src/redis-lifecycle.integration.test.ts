@@ -256,6 +256,22 @@ describe.skipIf(!process.env.REDIS_URL)('RedisLifecycle integration', () => {
     expect(textOf(failed)).not.toContain('SECRET-4821');
   });
 
+  it('a pipeline error thrown inside the callback holds no arguments', async () => {
+    const made = lifecycle();
+    await made.start(() => ({ main: openRedis(redis) }));
+    const failed = await caught(
+      made.run('pipeline', async ({ main }) => {
+        const replies = await main
+          .pipeline()
+          .call('NOSUCH', 'SECRET-4821')
+          .exec();
+        for (const [error] of replies ?? []) if (error) throw error;
+      }),
+    );
+    expect(failed).toHaveProperty('command.args', ['[REDACTED]']);
+    expect(textOf(failed)).not.toContain('SECRET-4821');
+  });
+
   it('a rejected login is logged without the password', async () => {
     const logged: unknown[] = [];
     const made = new RedisLifecycle<{ main: Redis }>({

@@ -56,6 +56,8 @@ await bus.stop();
 | `StartTimeout` | A connection was not ready within `startTimeoutMs`. |
 | `EndedBeforeReady` | A connection ended before it was ready, such as when `retryStrategy` gives up. |
 
+A command that Redis rejects passes on the Redis error. Its arguments, such as the payload, are redacted in `command.args` and cut from the message.
+
 `NotStarted`, `Starting`, and `Stopped` mean the call came at the wrong time. Fix the call order. Do not retry them. `StoppedBeforeReply` means Redis may or may not have run the command. The adapter is stopping, so do not retry on it. `StartTimeout` and `EndedBeforeReady` reject `start()` and close every connection. Call `start()` again, or exit and let the orchestrator restart the process.
 
 Import `LifecycleError` from this package, or match on `error.code`. Matching on `code` also works across packages.

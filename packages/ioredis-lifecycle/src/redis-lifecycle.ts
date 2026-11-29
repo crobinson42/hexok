@@ -1,6 +1,7 @@
 import type { Redis } from 'ioredis';
 import { LifecycleError, messages } from './errors.js';
 import { type LogSink, noopSink } from './log-sink.js';
+import { redactArguments } from './redact-arguments.js';
 import { settleWithin } from './timing.js';
 
 /** `idle → starting → ready → stopping → stopped`. A failed start returns to `idle`. `start()` from `stopped` begins again. */
@@ -130,7 +131,7 @@ export class RedisLifecycle<
    * Runs `command` with the clients and returns its result.
    * Rejects without running it with `NotStarted`, `Starting`, or `Stopped` unless the state is `ready`.
    * Rejects with `StoppedBeforeReply` when `stop()` gives up waiting before the command settles.
-   * The command's own error passes through unchanged. Nothing outlives the call.
+   * The command's own error is the rejection. If it is an ioredis error, its command arguments are redacted. Nothing outlives the call.
    */
   run<T>(
     operation: string,
@@ -322,7 +323,7 @@ export class RedisLifecycle<
     } catch (error) {
       this.#logger.error(
         error instanceof Error
-          ? error
+          ? redactArguments(error)
           : new Error(`${this.#adapter}: stop cleanup failed`),
         { adapter: this.#adapter },
       );
@@ -347,7 +348,7 @@ export class RedisLifecycle<
         (error: unknown) => {
           this.#logger.error(
             error instanceof Error
-              ? error
+              ? redactArguments(error)
               : new Error(`${this.#adapter}: QUIT failed`),
             fields,
           );
@@ -371,7 +372,7 @@ export class RedisLifecycle<
       connection,
     };
     const onError = (error: Error) => {
-      this.#logger.error(error, logFields);
+      this.#logger.error(redactArguments(error), logFields);
     };
     // This listener stays after stop(). ioredis can emit while a socket closes, and with no listener it prints "Unhandled error event".
     client.on('error', onError);
@@ -440,7 +441,7 @@ export class RedisLifecycle<
       try {
         pending = command(session.clients);
       } catch (error) {
-        if (finish()) reject(error);
+        if (finish()) reject(redactArguments(error));
         return;
       }
       pending.then(
@@ -448,7 +449,7 @@ export class RedisLifecycle<
           if (finish()) resolve(value);
         },
         (error: unknown) => {
-          if (finish()) reject(error);
+          if (finish()) reject(redactArguments(error));
         },
       );
     });

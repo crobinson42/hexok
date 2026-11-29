@@ -31,7 +31,7 @@ The states are `idle`, `starting`, `ready`, `stopping`, and `stopped`. A failed 
 
 After a failed start, every client is disconnected and a later `start()` begins clean.
 
-`run(operation, command, options?)` runs `command` with the clients and returns its result. `operation` is the adapter method name, such as `publish`. It appears in error messages. The command's own error passes through unchanged. Pass `{ signal }` to end a command early with `signal.reason`, such as a blocking read on a client you are about to `detach()`. `assertReady(operation)` throws the same state errors synchronously, for a synchronous method.
+`run(operation, command, options?)` runs `command` with the clients and returns its result. `operation` is the adapter method name, such as `publish`. It appears in error messages. The command's own error is the rejection. Its command arguments are redacted, as described in [Command arguments](#command-arguments). Pass `{ signal }` to end a command early with `signal.reason`, such as a blocking read on a client you are about to `detach()`. `assertReady(operation)` throws the same state errors synchronously, for a synchronous method.
 
 `attach({ operation, connection, open, fields? })` opens one more client while ready, such as a blocking connection per subscription. Its errors are logged with `{ adapter, connection, ...fields }`, and `stop()` closes it. `detach(client)` disconnects it now without `QUIT`.
 
@@ -71,6 +71,18 @@ Each message starts with the adapter name and says the fix, such as `queue: star
 `NotStarted`, `Starting`, and `Stopped` mean the call came at the wrong time. Fix the call order. Do not retry them. `StoppedBeforeReply` means Redis may or may not have run the command. The adapter is stopping, so do not retry on it. `StartTimeout` and `EndedBeforeReady` reject `start()` and close every connection. Call `start()` again, or exit and let the orchestrator restart the process.
 
 `LifecycleError.is` uses `instanceof`, so it matches only errors from the same copy of this package. Code that may see errors from several adapter versions should match on `error.code`.
+
+### Command arguments
+
+ioredis puts a command's arguments on `error.command.args`. They can hold a payload or, from a rejected login, the Redis password. When Redis does not know a command, such as one disabled with `rename-command`, its message can quote them too.
+
+The lifecycle redacts them in every error that `run()` and `context.run` reject with, and in every error it logs:
+
+- Each item of `error.command.args` becomes `[REDACTED]`. `error.command.name` stays.
+- The quoted arguments are cut from `message` and `stack`.
+- The errors in `previousErrors` of a failed `MULTI` are redacted too.
+
+It is the same error object, so its class, `code`, and stack frames stay. An error without an ioredis `command` is not changed. Two cases are left to the adapter: an error inside a resolved reply, such as a pipeline result, and an error from a command it runs outside `run()`.
 
 ### Logs
 

@@ -232,8 +232,10 @@ In quarantine, errors, and logs:
 
 - A failed encode or `XADD` parks `{ sensitive: true }` in place of the payload. Its parked error is `queue: encode failed` or `queue: XADD failed` with the original `name` and `code`.
 - A failed encode rejects with `queue: encode failed` and the original `name` and `code`.
-- A failed `XADD` rejects with a copy of the Redis error that keeps `name`, `message`, and `code`. It drops `command`, which holds the payload. A `LifecycleError` holds no payload and is thrown as it is.
+- A failed `XADD` rejects with a copy of the Redis error that keeps `name`, `message`, and `code`. It drops `command`. A `LifecycleError` holds no payload and is thrown as it is.
 - A failed `ZADD` for a delayed publish, and a failed retry script, are scrubbed the same way for every entry, sensitive or not, before they are thrown or logged.
+- A failed `XADD` for a message that is not sensitive rejects with the Redis error. It keeps `command.name`.
+- An error from one of the queue's own Redis commands holds no command arguments, whether the queue throws or logs it and whether the entry is sensitive or not. Where the error keeps `command`, its `args` are redacted. Arguments that Redis quotes are cut from the message.
 - A sensitive entry that fails to decode parks no `raw`. Its log and parked error say only `queue: decode failed`.
 - An error the handler throws is logged as thrown.
 

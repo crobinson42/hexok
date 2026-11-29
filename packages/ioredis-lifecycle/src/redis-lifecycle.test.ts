@@ -1,4 +1,5 @@
 import { EventEmitter, getEventListeners } from 'node:events';
+import { inspect } from 'node:util';
 import type { Redis } from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LifecycleError } from './errors.js';
@@ -78,6 +79,21 @@ function deferred<T>(): Deferred<T> {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+/** The error ioredis rejects with when Redis does not know the command. */
+function unknownCommand(argument: string): Error {
+  return Object.assign(
+    new Error(
+      `ERR unknown command 'nosuch', with args beginning with: '${argument}' `,
+    ),
+    { command: { name: 'nosuch', args: [argument] } },
+  );
+}
+
+/** Everything a logger could read from `error`, with its hidden fields. */
+function textOf(error: unknown): string {
+  return inspect(error, { depth: null, showHidden: true });
 }
 
 function sink() {
@@ -548,6 +564,23 @@ describe('run', () => {
     ).toBe(failure);
   });
 
+  it('run redacts the arguments of a command error and rejects with the same error', async () => {
+    const { lifecycle } = await started();
+    for (const fail of [
+      (error: Error) => Promise.reject(error),
+      (error: Error) => {
+        throw error;
+      },
+    ]) {
+      const failure = unknownCommand('SECRET-4821');
+      expect(await caught(lifecycle.run('get', () => fail(failure)))).toBe(
+        failure,
+      );
+      expect(failure).toHaveProperty('command.name', 'nosuch');
+      expect(textOf(failure)).not.toContain('SECRET-4821');
+    }
+  });
+
   it('run rejects with StoppedBeforeReply when stop gives up before the command settles', async () => {
     const { lifecycle, fake } = await started({ stopTimeoutMs: 300 });
     const reply = fake.command();
@@ -698,6 +731,20 @@ describe('stop', () => {
     expect(logger.error).toHaveBeenCalledWith(failure, { adapter: 'test' });
     expect(fake.quits).toBe(1);
     expect(lifecycle.state).toBe('stopped');
+  });
+
+  it('cleanup, QUIT, and client errors are logged without command arguments', async () => {
+    const { lifecycle, logger, fake } = await started();
+    fake.emit('error', unknownCommand('SECRET-4821'));
+    fake.quit = () => Promise.reject(unknownCommand('SECRET-4821'));
+    await lifecycle.stop(() => {
+      throw unknownCommand('SECRET-4821');
+    });
+    expect(logger.error).toHaveBeenCalledTimes(3);
+    for (const [error] of logger.error.mock.calls) {
+      expect(error).toHaveProperty('command.name', 'nosuch');
+      expect(textOf(error)).not.toContain('SECRET-4821');
+    }
   });
 
   it('cleanup does not run when stop cancels a pending start', async () => {

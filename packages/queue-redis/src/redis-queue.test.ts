@@ -660,6 +660,7 @@ describe('RedisQueue commands', () => {
       .publish('codes', secret)
       .catch((error: unknown) => error);
     expect(plain).toHaveProperty('command.name', 'xadd');
+    expect(textOf(plain)).not.toContain('SECRET-4821');
     expect(parked[1]?.error).toEqual({
       name: 'ReplyError',
       message: 'xadd failed',

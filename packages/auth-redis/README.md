@@ -56,7 +56,7 @@ To debug a session, hash its id with `sessionKey(id, keyPrefix)`, then use `HGET
 | `startTimeoutMs` | unset | Rejects `start()` when Redis is not ready in time. |
 | `stopTimeoutMs` | `5000` | The total time `stop()` may take. |
 
-`state` is `ready` from `start()` until `stop()`, even while Redis is down. Use it to gate traffic, not as a Redis health check. A call outside that window rejects with a `LifecycleError`, which this package re-exports.
+`state` is `ready` from `start()` until `stop()`, even while Redis is down. Use it to gate traffic, not as a Redis health check. A call outside that window rejects with a `LifecycleError`, which this package re-exports. A command that Redis rejects passes on the Redis error. Its arguments, such as the identity, are redacted in `command.args` and cut from the message.
 
 ## ACL
 

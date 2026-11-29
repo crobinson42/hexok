@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 import { RedisProxy, runNode } from '@hexok/test-redis';
-import { Redis, type RedisOptions } from 'ioredis';
+import { Redis, type RedisOptions, ReplyError } from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LifecycleError } from './errors.js';
 import { openRedis } from './open-redis.js';
@@ -27,6 +28,11 @@ async function caught(promise: Promise<unknown>): Promise<unknown> {
     },
     (error: unknown) => error,
   );
+}
+
+/** Everything a logger could read from `value`, with its hidden fields. */
+function textOf(value: unknown): string {
+  return inspect(value, { depth: null, showHidden: true });
 }
 
 async function timed(promise: Promise<unknown>): Promise<number> {
@@ -222,6 +228,75 @@ describe.skipIf(!process.env.REDIS_URL)('RedisLifecycle integration', () => {
     abort.abort(reason);
     made.detach(blocking);
     expect(await reading).toBe(reason);
+  });
+
+  it('a command error from Redis keeps its class and holds no arguments', async () => {
+    const made = lifecycle();
+    await made.start(() => ({ main: openRedis(redis) }));
+    const failed = await caught(
+      made.run('call', ({ main }) => main.call('NOSUCH', 'SECRET-4821')),
+    );
+    expect(failed).toBeInstanceOf(ReplyError);
+    expect(failed).toMatchObject({
+      message: expect.stringContaining('unknown command'),
+      command: { args: ['[REDACTED]'] },
+    });
+    expect(textOf(failed)).not.toContain('SECRET-4821');
+  });
+
+  it('a failed MULTI holds no arguments in its previous errors', async () => {
+    const made = lifecycle();
+    await made.start(() => ({ main: openRedis(redis) }));
+    const failed = await caught(
+      made.run('multi', ({ main }) =>
+        main.multi().call('NOSUCH', 'SECRET-4821').exec(),
+      ),
+    );
+    expect(failed).toHaveProperty('previousErrors.length', 1);
+    expect(textOf(failed)).not.toContain('SECRET-4821');
+  });
+
+  it('a pipeline error thrown inside the callback holds no arguments', async () => {
+    const made = lifecycle();
+    await made.start(() => ({ main: openRedis(redis) }));
+    const failed = await caught(
+      made.run('pipeline', async ({ main }) => {
+        const replies = await main
+          .pipeline()
+          .call('NOSUCH', 'SECRET-4821')
+          .exec();
+        for (const [error] of replies ?? []) if (error) throw error;
+      }),
+    );
+    expect(failed).toHaveProperty('command.args', ['[REDACTED]']);
+    expect(textOf(failed)).not.toContain('SECRET-4821');
+  });
+
+  it('a rejected login is logged without the password', async () => {
+    const logged: unknown[] = [];
+    const made = new RedisLifecycle<{ main: Redis }>({
+      adapter: 'it',
+      stopTimeoutMs: 500,
+      logger: {
+        debug: () => {},
+        info: () => {},
+        warn: () => {},
+        error: (error) => logged.push(error),
+      },
+    });
+    lifecycles.push(made);
+    await caught(
+      made.start(() => ({
+        main: openRedis({
+          ...redis,
+          username: 'nobody',
+          password: 'SECRET-4821',
+          retryStrategy: () => null,
+        }),
+      })),
+    );
+    expect(textOf(logged)).toContain('WRONGPASS');
+    expect(textOf(logged)).not.toContain('SECRET-4821');
   });
 
   it('the process exits soon after stop while Redis is blackholed', async () => {

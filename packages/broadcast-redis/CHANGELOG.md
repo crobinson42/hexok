@@ -1,5 +1,15 @@
 # @hexok/broadcast-redis
 
+## 1.0.4
+
+### Patch Changes
+
+- [#59](https://github.com/crobinson42/hexok/pull/59) [`5e4b7b8`](https://github.com/crobinson42/hexok/commit/5e4b7b8ffa68dbedcc7070c1cff1005a033f8c47) Thanks [@crobinson42](https://github.com/crobinson42)! - A failed `publish()` no longer exposes the payload in its error. Each item of `command.args` is `[REDACTED]`, and arguments that Redis quotes are cut from the message.
+  
+  Connection errors, such as a rejected login, are logged without the Redis password. This needs `@hexok/ioredis-lifecycle` 1.1.0, and the range is raised to `^1.1.0`.
+- Updated dependencies [[`5e4b7b8`](https://github.com/crobinson42/hexok/commit/5e4b7b8ffa68dbedcc7070c1cff1005a033f8c47)]:
+  - @hexok/ioredis-lifecycle@1.1.0
+
 ## 1.0.3
 
 ### Patch Changes

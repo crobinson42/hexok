@@ -1,5 +1,11 @@
 # @hexok/queue-redis
 
+## 2.0.2
+
+### Patch Changes
+
+- [#57](https://github.com/crobinson42/hexok/pull/57) [`67a0c69`](https://github.com/crobinson42/hexok/commit/67a0c699a7a62051edb8603ff0b0cd8c151020d8) Thanks [@crobinson42](https://github.com/crobinson42)! - The README compares encrypting around `publish` and the handler with encrypting in `encode` and `decode`. It says what a wrong key does in each, and that a replacement retry payload needs encrypting too.
+
 ## 2.0.1
 
 ### Patch Changes

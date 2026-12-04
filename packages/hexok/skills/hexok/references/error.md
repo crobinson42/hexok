@@ -17,6 +17,8 @@ Publishing can refuse for reasons the caller can act on. The title is blank. The
 
 The catalog stays a list of domain facts. Mapping `BlankTitle` to an HTTP status, an RPC code, or a queue retry lives in the gateway or the worker.
 
+Port and adapter packages export catalogs too, such as `EmailError` from `@hexok/email` and `LifecycleError` from `@hexok/ioredis-lifecycle`. A catalog names the package that threw. It does not say whether an error is a refusal or a fault. `EmailError.InvalidRecipient` is the caller's mistake, and `EmailError.Unavailable` is the provider's. The gateway or the worker decides for each code, as it does for the reply. hexok has no marker for faults.
+
 ## How to use it
 
 The entity throws. The use case lets the error travel. The gateway matches and chooses the reply.

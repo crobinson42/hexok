@@ -1,5 +1,11 @@
 # hexok
 
+## 2.2.12
+
+### Patch Changes
+
+- [#61](https://github.com/crobinson42/hexok/pull/61) [`a523c5e`](https://github.com/crobinson42/hexok/commit/a523c5e8cf83691f4ab697d38f100d93d6aa403e) Thanks [@crobinson42](https://github.com/crobinson42)! - The skill says that a port or adapter catalog can hold both refusals and faults, and that the gateway or the worker decides for each code.
+
 ## 2.2.11
 
 ### Patch Changes

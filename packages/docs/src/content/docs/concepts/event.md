@@ -40,6 +40,8 @@ The string `'post.published'` is the event's token. A catalog map key, such as `
 
 `Event(token, schema)` returns the class. `token` is a string literal. `schema` is a [Standard Schema](https://standardschema.dev) or a [Schema](/hexok/concepts/schema/) class. A Schema class is stored as its definition.
 
+The class has the type `EventClass<Token, S>`, and an instance has the type `EventObject<Token, S>`. A `.d.ts` file that exports an event prints those names, not the class body. It still prints the schema type.
+
 | Member | Role |
 | --- | --- |
 | `PostPublished.token` | The name you passed in. |

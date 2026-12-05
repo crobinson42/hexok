@@ -3,13 +3,14 @@ import { z } from 'zod';
 import { Adapter } from './adapter.js';
 import {
   EventCatalog,
+  type EventCatalogClass,
   type EventInstance,
   type EventMessage,
 } from './catalog.js';
 import { CodedError } from './coded-error.js';
 import { type DeepReadonly, Entity } from './entity.js';
 import { Errors } from './errors.js';
-import { Event } from './event.js';
+import { Event, type EventClass, type EventObject } from './event.js';
 import { EventHandler } from './event-handler.js';
 import { Port } from './port.js';
 import { Schema } from './schema.js';
@@ -398,6 +399,27 @@ describe('UseCase, Adapter, Event, Schema', () => {
     expect(() => UserCreated.parse({ id: '1', name: 'Ada', email: 1 })).toThrow(
       CodedError,
     );
+  });
+
+  it('returns named event and catalog types', () => {
+    const UserDeleted = Event('user.deleted', userSchema);
+    expectTypeOf(UserDeleted).toEqualTypeOf<
+      EventClass<'user.deleted', typeof userSchema>
+    >();
+    expectTypeOf(
+      new UserDeleted({ id: '1', name: 'Ada', email: 'a' }),
+    ).toEqualTypeOf<EventObject<'user.deleted', typeof userSchema>>();
+    const Catalog = EventCatalog('named', { userDeleted: UserDeleted });
+    expectTypeOf(Catalog).toEqualTypeOf<
+      EventCatalogClass<'named', { readonly userDeleted: typeof UserDeleted }>
+    >();
+    const lookalike = {
+      token: 'user.deleted' as const,
+      payload: { id: '1', name: 'Ada', email: 'a' },
+    };
+    // @ts-expect-error a plain object is not an event
+    const _event: EventObject<'user.deleted', typeof userSchema> = lookalike;
+    void _event;
   });
 
   it('converts a catalog instance to a message and back', () => {

@@ -7,6 +7,45 @@ import {
 } from './schema.js';
 import { validate } from './validate.js';
 
+/** Type-only mark. Absent at runtime. A plain object is not an event. */
+declare const eventBrand: unique symbol;
+
+/**
+ * Instance of an {@link Event} class. Two events with the same token and
+ * schema have the same instance type. A plain object is not one.
+ */
+export interface EventObject<Token extends string, S extends SchemaSource> {
+  readonly [eventBrand]: true;
+  /** Event name. Same literal as the static token. */
+  readonly token: Token;
+  /** Typed payload. Not validated in the constructor. */
+  readonly payload: InferSchema<S>;
+}
+
+/**
+ * Class returned by {@link Event}. A declaration that exports an event
+ * prints this name instead of the whole class.
+ */
+export type EventClass<Token extends string, S extends SchemaSource> = {
+  /** Event name. Literal type of the string passed to {@link Event}. */
+  readonly token: Token;
+  /** Payload schema. A Schema class is stored as its definition. */
+  readonly schema: ResolvedSchema<S>;
+  /**
+   * Validate `value` and construct an event.
+   * Throws `CodedError` `VALIDATION` when the schema rejects it.
+   * A subclass receives its own instance. Override to customize the boundary.
+   */
+  parse<T extends EventObject<Token, S>>(
+    this: new (
+      payload: InferSchema<S>,
+    ) => T,
+    value: unknown,
+  ): T;
+} & (new (
+  payload: InferSchema<S>,
+) => EventObject<Token, S>);
+
 /**
  * A fact the domain records. The token and payload schema are arguments.
  * `new` trusts an already-typed payload. `parse` validates unknown input.
@@ -18,17 +57,15 @@ import { validate } from './validate.js';
 export function Event<const Token extends string, S extends SchemaSource>(
   token: Token,
   schema: S,
-) {
+): EventClass<Token, S> {
   const definition = schemaDefinition(schema);
 
-  class EventClass {
+  class DomainEvent {
     /** Event name. Literal type of the string passed to {@link Event}. */
     static readonly token: Token = token;
     /** Payload schema. A Schema class is stored as its definition. */
     static readonly schema: ResolvedSchema<S> = definition;
 
-    /** Nominal marker. Each `Event(...)` call is a distinct class. */
-    readonly #brand = true;
     /** Event name. Same literal as the static token. */
     readonly token: Token = token;
     /** Typed payload. Not validated in the constructor. */
@@ -36,7 +73,6 @@ export function Event<const Token extends string, S extends SchemaSource>(
 
     constructor(payload: InferSchema<S>) {
       this.payload = payload;
-      void this.#brand;
     }
 
     /**
@@ -44,7 +80,7 @@ export function Event<const Token extends string, S extends SchemaSource>(
      * Throws `CodedError` `VALIDATION` when the schema rejects it.
      * A subclass receives its own instance. Override to customize the boundary.
      */
-    static parse<T extends EventClass>(
+    static parse<T extends DomainEvent>(
       this: new (
         payload: InferSchema<S>,
       ) => T,
@@ -61,5 +97,5 @@ export function Event<const Token extends string, S extends SchemaSource>(
     }
   }
 
-  return EventClass;
+  return DomainEvent as unknown as EventClass<Token, S>;
 }

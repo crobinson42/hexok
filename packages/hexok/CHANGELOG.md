@@ -1,5 +1,11 @@
 # hexok
 
+## 2.3.1
+
+### Patch Changes
+
+- [#65](https://github.com/crobinson42/hexok/pull/65) [`1ca1dcc`](https://github.com/crobinson42/hexok/commit/1ca1dcce8e8ea4ec78027081a55647e58ba878a6) Thanks [@crobinson42](https://github.com/crobinson42)! - `instanceof` narrows a union of events again. In 2.3.0 `EventObject` was an interface, and TypeScript kept every event in the union after an `instanceof` check. It is now a type alias. Declarations still print `EventObject<Token, S>`.
+
 ## 2.3.0
 
 ### Minor Changes

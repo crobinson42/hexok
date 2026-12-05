@@ -39,6 +39,8 @@ A catalog is the agreement inside one application. A contract between applicatio
 
 `EventCatalog(token, events)` returns the class you extend. `token` is a string literal. `events` is a map of event classes. Duplicate event tokens throw `hexok: duplicate event "<token>" in catalog "<name>"` when the class is defined. The map is frozen on the catalog.
 
+The class has the type `EventCatalogClass<Token, Events>`. A `.d.ts` file that exports a catalog prints the event map once. Each event in it prints its schema type. For a large catalog, annotate the map with a type that names each event, such as `typeof PostPublished`, to keep the file small.
+
 | Member | Role |
 | --- | --- |
 | `BlogEvents.token` | The catalog name. |

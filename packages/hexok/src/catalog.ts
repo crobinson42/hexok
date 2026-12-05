@@ -11,6 +11,35 @@ export type EventConstructor = {
 };
 
 /**
+ * Class returned by {@link EventCatalog}. A declaration that exports a
+ * catalog prints this name and the event map once.
+ */
+export type EventCatalogClass<
+  Token extends string,
+  Events extends Record<string, EventConstructor>,
+> = {
+  /** Catalog name. Literal type of the string passed to {@link EventCatalog}. */
+  readonly token: Token;
+  /** Event classes, in the shape passed to {@link EventCatalog}. */
+  readonly events: Events;
+  /** Registered class for `name`. Throws when `name` is not in this catalog. */
+  get<Name extends keyof Events & string>(name: Name): Events[Name];
+  /**
+   * Serializable `{ key, payload }` for an instance from this catalog.
+   * `key` is the map name. Throws when `event` is not registered here.
+   */
+  message(
+    event: EventInstance<CatalogOf<Events>>,
+  ): EventMessage<CatalogOf<Events>>;
+  /**
+   * Validate a `{ key, payload }` message and construct the event.
+   * Throws when `key` is not in this catalog.
+   * Throws `CodedError` `VALIDATION` when the payload schema rejects it.
+   */
+  parse(value: unknown): EventInstance<CatalogOf<Events>>;
+} & (abstract new () => object);
+
+/**
  * Named set of event classes. Map keys stay literal without `as const`.
  * Duplicate event tokens throw when the catalog is defined.
  *
@@ -23,7 +52,7 @@ export type EventConstructor = {
 export function EventCatalog<
   const Token extends string,
   const Events extends Record<string, EventConstructor>,
->(token: Token, events: Events) {
+>(token: Token, events: Events): EventCatalogClass<Token, Events> {
   const seen = new Set<string>();
   for (const event of Object.values(events)) {
     if (seen.has(event.token)) {

@@ -422,6 +422,31 @@ describe('UseCase, Adapter, Event, Schema', () => {
     void _event;
   });
 
+  it('narrows a union of events with instanceof', () => {
+    const Created = Event('a.created', z.object({ x: z.string() }));
+    const Updated = Event(
+      'a.updated',
+      z.object({ x: z.string(), y: z.number() }),
+    );
+    class Renamed extends Event('a.renamed', z.object({ x: z.string() })) {}
+    const events: (
+      | InstanceType<typeof Created>
+      | InstanceType<typeof Updated>
+      | Renamed
+    )[] = [new Created({ x: 'a' }), new Updated({ x: 'a', y: 1 })];
+    for (const event of events) {
+      if (event instanceof Created) {
+        expectTypeOf(event).toEqualTypeOf<InstanceType<typeof Created>>();
+      }
+      if (event instanceof Updated) {
+        expectTypeOf(event).toEqualTypeOf<InstanceType<typeof Updated>>();
+      }
+      if (event instanceof Renamed) {
+        expectTypeOf(event).toEqualTypeOf<Renamed>();
+      }
+    }
+  });
+
   it('converts a catalog instance to a message and back', () => {
     class UserRenamed extends Event(
       'user.renamed',

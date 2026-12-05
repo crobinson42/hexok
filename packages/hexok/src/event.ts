@@ -13,14 +13,18 @@ declare const eventBrand: unique symbol;
 /**
  * Instance of an {@link Event} class. Two events with the same token and
  * schema have the same instance type. A plain object is not one.
+ *
+ * A type alias, not an interface. `instanceof` narrows a union by base
+ * type, and every instantiation of one generic interface shares a base,
+ * so an interface would keep every event in the union.
  */
-export interface EventObject<Token extends string, S extends SchemaSource> {
+export type EventObject<Token extends string, S extends SchemaSource> = {
   readonly [eventBrand]: true;
   /** Event name. Same literal as the static token. */
   readonly token: Token;
   /** Typed payload. Not validated in the constructor. */
   readonly payload: InferSchema<S>;
-}
+};
 
 /**
  * Class returned by {@link Event}. A declaration that exports an event

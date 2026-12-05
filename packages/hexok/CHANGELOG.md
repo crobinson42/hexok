@@ -1,5 +1,11 @@
 # hexok
 
+## 2.3.0
+
+### Minor Changes
+
+- [#63](https://github.com/crobinson42/hexok/pull/63) [`c70b908`](https://github.com/crobinson42/hexok/commit/c70b9089576a799c6271c97bb0838c5a096ad02a) Thanks [@crobinson42](https://github.com/crobinson42)! - `Event` returns the named type `EventClass<Token, S>`, its instances are `EventObject<Token, S>`, and `EventCatalog` returns `EventCatalogClass<Token, Events>`. All three are exported. A `.d.ts` file that exports an event or a catalog prints these names instead of each class body. An inferred catalog's declaration gets much smaller, and the TS7056 limit is harder to reach. Existing code compiles unchanged.
+
 ## 2.2.12
 
 ### Patch Changes

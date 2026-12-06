@@ -44,4 +44,4 @@ A rejected value throws `CodedError` with code `VALIDATION`. `data.issues` is th
 
 Override `parse` to preprocess or postprocess. Override `check` when the check itself should change.
 
-`InferSchema<S>` is the output type of a Schema class or a raw Standard Schema. `SchemaSource` is that input. Both are exported from `hexok`. An async schema throws `Error` with the message `hexok: async schemas belong at the application edge`.
+`InferSchema<S>` is the output type of a Schema class or a raw Standard Schema. `Infer<S>` is the output of a raw Standard Schema. `InferInput<S>` is its input, the type a caller passes before parsing. `SchemaSource` is a Schema class or a raw Standard Schema. All four are exported from `hexok`. An async schema throws `Error` with the message `hexok: async schemas belong at the application edge`.

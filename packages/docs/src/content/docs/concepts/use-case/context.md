@@ -15,7 +15,7 @@ const ApiUseCase = UseCase.context<ApiContext>()
 
 A gateway often has facts that every API use case needs and none of them should reload: who is calling, and the trace id for this request. Putting that bag on `execute` as a first argument keeps it out of the post payload.
 
-Some of those facts can end the call before the story runs. A missing trace id belongs to the call itself, so a guard on the family refuses it for every member. Hooks cover the surrounding work: starting a timer, recording the outcome, finishing a span. They see the call and the result. The method receives the input the caller passed.
+Some of those facts can end the call before the story runs. A missing trace id belongs to the call itself, so a guard on the family refuses it for every member. Hooks cover the surrounding work: starting a timer, recording the outcome, finishing a span. They see the call and the result. Hexok does not parse unless the factory calls `.parseInput()` or a guard returns `{ input }`. When it does, later stages see that value. Otherwise the method receives the input the caller passed.
 
 ## How it's used
 
@@ -28,7 +28,7 @@ const ApiUseCase = UseCase.context<ApiContext>().guard((call) => {
   if (call.ctx.traceId.length < 1) throw BlogError.TraceIdMissing()
 })
 
-class PublishPost extends ApiUseCase('post.publish') {
+class PublishPost extends ApiUseCase('posts.publish') {
   constructor(
     private readonly deps: {
       posts: PostRepository
@@ -56,7 +56,7 @@ await new PublishPost({ posts, events }).execute(
 )
 ```
 
-A member that needs a static contract, such as a permission string or an input schema, declares that contract as the second type argument. The schema is data the guard can read. Validating the input stays in the guard or in `execute`.
+A member that needs a static contract, such as a permission string or an input schema, declares that contract as the second type argument. Those values are copied onto the class. Call `.parseInput()` when the contract includes `input: StandardSchemaV1`. That guard validates `spec.input` and hands later stages the schema output. A guard can replace the input itself by returning `{ input }`.
 
 ```ts
 const ActorUseCase = UseCase.context<
@@ -66,7 +66,7 @@ const ActorUseCase = UseCase.context<
   if (call.spec.permission.length < 1) throw BlogError.Forbidden()
 })
 
-class PublishPost extends ActorUseCase('post.publish', {
+class PublishPost extends ActorUseCase('posts.publish', {
   permission: 'posts.publish',
 }) {
   async execute(
@@ -103,13 +103,19 @@ A guard and `preExecute` receive:
 | `ctx` | The context the caller passed. |
 | `spec` | The static contract, typed as `Spec`. This is the family contract, so a guard sees `permission: string` even when one member passed the literal `'posts.publish'`. |
 | `token` | This member's token. |
-| `input` | The second argument the caller passed to `execute`. Typed `unknown`. The method receives that same value. |
+| `input` | The current input. Typed `unknown`. It starts as the argument the caller passed to `execute`. A guard that returns `{ input }` replaces it for later guards, hooks, and `execute`. |
 
 `UseCase.GuardParameters<typeof ApiUseCase>` is that call. `UseCase.Ctx<typeof ApiUseCase>` is `ctx`. Pass the factory from `UseCase.context`. A subclass, and a plain `UseCase` class, resolve to `never`.
 
 ### Guards
 
-A guard is `(call) => void | Promise<void>`. Guards run before `execute`, and outside the hook `try`. A throw from a guard skips `preExecute`, `postExecute`, `onCatch`, and `onFinally`.
+A guard returns `void` or `{ input }`, or a promise of either. Guards run before `execute`, and outside the hook `try`. A throw from a guard skips `preExecute`, `postExecute`, `onCatch`, and `onFinally`.
+
+`void` leaves the current input alone. `{ input }` replaces it. The next guard receives the replaced call. A later `void` does not clear an earlier replacement.
+
+`.parseInput()` appends that replacement for `spec.input`. It runs `validate` and returns `{ input: parsed.value }`. It is available only when `Spec` includes `input: StandardSchemaV1`. A second call throws `hexok: UseCase input is already parsed`. A schema failure throws `CodedError` code `VALIDATION` with the message `` `${token} input is invalid` ``. Register it before guards that should see the parsed value.
+
+Annotate `execute` once with the schema output. `.parseInput()` has already applied defaults and trims. For Zod, the annotation is `z.output<typeof schema>`. `Infer` is that same output for any Standard Schema. A typed caller passes the output. A JSON body may omit a defaulted field, and parsing fills it before `execute`. Plain `UseCase(token)` does not parse.
 
 ### Hooks
 
@@ -126,4 +132,4 @@ A guard is `(call) => void | Promise<void>`. Guards run before `execute`, and ou
 
 A throw inside `onCatch` replaces the error. `onFinally` still sees the original one, and then the new error propagates.
 
-The method receives the caller's input, and the caller receives the method's return value. Record success in `postExecute` and the failure in `onCatch`. Finish a span in `onFinally`, which runs for both outcomes.
+The caller receives the method's return value. Hooks do not replace that return value. They see the input the guards left. Record success in `postExecute` and the failure in `onCatch`. Finish a span in `onFinally`, which runs for both outcomes.

@@ -1,3 +1,7 @@
+import { validationError } from './coded-error.js';
+import type { StandardSchemaV1 } from './standard-schema.js';
+import { validate } from './validate.js';
+
 /**
  * Application service. Pass ports through the constructor.
  * `execute` is required; the compiler errors on the class when it is missing.
@@ -20,7 +24,7 @@ export function UseCase<const Token extends string>(token: Token) {
     /** Nominal marker. Each `UseCase(...)` call is a distinct class. */
     readonly #brand = true;
 
-    protected constructor() {
+    constructor() {
       void this.#brand;
     }
 
@@ -58,7 +62,9 @@ const RESERVED_STATICS: ReadonlySet<string> = new Set([
  * Returns a factory: a token, or a token and statics when `Spec` has keys.
  * `execute` is required; annotate it on the subclass — callers see those types.
  * A guard and hooks, when set, run around that method.
- * Statics are application data copied onto the class. The application validates `input`.
+ * Statics are application data copied onto the class.
+ * {@link ContextFactory.parseInput} validates `spec.input` and passes the schema output to `execute`.
+ * A guard may return `{ input }` to replace the value later stages see.
  * {@link UseCase.GuardParameters} reads the guard's call off the factory.
  * {@link UseCase.Ctx} reads that call's context type.
  * {@link context} returns that factory. {@link ContextFactory.guard} and
@@ -133,9 +139,23 @@ export namespace UseCase {
     /**
      * Runs after guards already registered, and before `execute`.
      * Returns the same factory.
+     * A returned `{ input }` replaces the value later guards, hooks, and `execute` see.
+     * `void` leaves the current input alone.
      */
     guard(
-      guard: (call: Call<Ctx, Spec>) => void | Promise<void>,
+      guard: (call: Call<Ctx, Spec>) => GuardResult | Promise<GuardResult>,
+    ): ContextFactory<Ctx, Spec>;
+    /**
+     * Validates `spec.input` and passes the schema output to `execute`.
+     * Appends that check as a guard, so it runs after guards already registered.
+     * Requires `Spec` to include `input: StandardSchemaV1`.
+     * A second call throws `hexok: UseCase input is already parsed`.
+     * Returns the same factory.
+     */
+    parseInput(
+      this: Spec extends { input: StandardSchemaV1 }
+        ? ContextFactory<Ctx, Spec>
+        : never,
     ): ContextFactory<Ctx, Spec>;
     /**
      * Lifecycle around `execute`. The value returned from `preExecute` is the
@@ -168,9 +188,15 @@ type Call<Ctx, Spec> = {
   readonly ctx: Ctx;
   readonly spec: Spec;
   readonly token: string;
-  /** The `input` argument the caller passed to `execute`. */
+  /**
+   * The current input. A guard that returns `{ input }` replaces it for
+   * later guards, hooks, and `execute`.
+   */
   readonly input: unknown;
 };
+
+/** What a guard may return. `void` keeps the current input. */
+type GuardResult = void | { readonly input: unknown };
 
 type Performed<Ctx, Spec> = Call<Ctx, Spec> & {
   readonly result: unknown;
@@ -193,7 +219,9 @@ type Settled<Ctx, Spec> =
 /** Settings for {@link UseCase.context}. There are none yet. */
 type ContextConfig = Record<string, never>;
 
-type ContextGuard<Ctx, Spec> = (call: Call<Ctx, Spec>) => void | Promise<void>;
+type ContextGuard<Ctx, Spec> = (
+  call: Call<Ctx, Spec>,
+) => GuardResult | Promise<GuardResult>;
 
 type HookDefinition<Ctx, Spec, State> = {
   preExecute?: (call: Call<Ctx, Spec>) => State | Promise<State>;
@@ -235,6 +263,8 @@ type GuardParametersSlot<Ctx, Spec> = {
 type Slots<Ctx, Spec> = {
   guard?: ContextGuard<Ctx, Spec>;
   hooks?: StoredHooks<Ctx, Spec>;
+  /** Set once {@link UseCase.ContextFactory.parseInput} has been called. */
+  parsed?: true;
 };
 
 function storedHooks<Ctx, Spec, State>(
@@ -251,15 +281,58 @@ function storedHooks<Ctx, Spec, State>(
   return definition as unknown as StoredHooks<Ctx, Spec>;
 }
 
+const absentInput: unique symbol = Symbol('hexok.absent-input');
+
+function replacedInput(result: unknown): unknown | typeof absentInput {
+  if (typeof result !== 'object' || result === null) return absentInput;
+  if (!('input' in result)) return absentInput;
+  return result.input;
+}
+
 function composeGuard<Ctx, Spec>(
   current: ContextGuard<Ctx, Spec> | undefined,
   next: ContextGuard<Ctx, Spec>,
 ): ContextGuard<Ctx, Spec> {
   if (current === undefined) return next;
   return async (call) => {
-    await current(call);
-    await next(call);
+    const first = await current(call);
+    const firstInput = replacedInput(first);
+    const nextCall =
+      firstInput === absentInput ? call : { ...call, input: firstInput };
+    const second = await next(nextCall);
+    const secondInput = replacedInput(second);
+    if (secondInput !== absentInput) return { input: secondInput };
+    if (firstInput !== absentInput) return { input: firstInput };
   };
+}
+
+function isStandardSchema(value: unknown): value is StandardSchemaV1 {
+  if (typeof value !== 'object' || value === null || !('~standard' in value)) {
+    return false;
+  }
+  const standard: unknown = value['~standard'];
+  return (
+    typeof standard === 'object' &&
+    standard !== null &&
+    'validate' in standard &&
+    typeof standard.validate === 'function'
+  );
+}
+
+function parseSpecInput<Ctx, Spec>(
+  call: Call<Ctx, Spec>,
+): { readonly input: unknown } {
+  const spec = call.spec as { input?: unknown };
+  if (!isStandardSchema(spec.input)) {
+    throw new Error(
+      'hexok: parseInput requires spec.input to be a Standard Schema',
+    );
+  }
+  const parsed = validate(spec.input, call.input);
+  if (!parsed.ok) {
+    throw validationError(`${call.token} input is invalid`, parsed.issues);
+  }
+  return { input: parsed.value };
 }
 
 function bindFactory<Ctx, Spec>(
@@ -288,6 +361,21 @@ function bindFactory<Ctx, Spec>(
       return bindFactory({
         ...slots,
         ...(hooks !== undefined ? { hooks } : {}),
+      });
+    },
+  });
+  Object.defineProperty(factory, 'parseInput', {
+    configurable: true,
+    enumerable: false,
+    writable: true,
+    value: () => {
+      if (slots.parsed === true) {
+        throw new Error('hexok: UseCase input is already parsed');
+      }
+      return bindFactory({
+        ...slots,
+        parsed: true,
+        guard: composeGuard(slots.guard, parseSpecInput<Ctx, Spec>),
       });
     },
   });
@@ -320,7 +408,7 @@ function buildContext<Ctx, Spec = NoStatics>(options?: {
       /** Nominal marker. Each factory call is a distinct class. */
       readonly #brand = true;
 
-      protected constructor() {
+      constructor() {
         void this.#brand;
         if (guard === undefined && hooks === undefined) return;
         installExecute(this, token, guard, hooks, spec);
@@ -374,8 +462,13 @@ function installExecute<Ctx, Spec>(
     configurable: true,
     writable: true,
     value: async (ctx: Ctx, input: unknown): Promise<unknown> => {
-      const call: Call<Ctx, Spec> = { ctx, spec, token, input };
-      if (guard !== undefined) await guard(call);
+      let current = input;
+      if (guard !== undefined) {
+        const guardResult = await guard({ ctx, spec, token, input: current });
+        const next = replacedInput(guardResult);
+        if (next !== absentInput) current = next;
+      }
+      const call: Call<Ctx, Spec> = { ctx, spec, token, input: current };
       // Local to this invocation. Overlapping execute calls must not share it.
       let state: unknown;
       let succeeded = false;
@@ -386,7 +479,7 @@ function installExecute<Ctx, Spec>(
         if (hooks?.preExecute !== undefined) {
           state = await hooks.preExecute(call);
         }
-        result = await execute.call(instance, ctx, input);
+        result = await execute.call(instance, ctx, current);
         if (hooks?.postExecute !== undefined) {
           await hooks.postExecute({ ...call, result }, state);
         }

@@ -6,7 +6,7 @@ description: One thing a caller can do, with its ports in the constructor and th
 A use case is one thing a caller can do: publish a post, list posts, subscribe an email address. You name it with `UseCase` and write the story in `execute`. The ports it needs arrive through the constructor.
 
 ```ts
-class PublishPost extends UseCase('post.publish') {}
+class PublishPost extends UseCase('posts.publish') {}
 ```
 
 When every call in a family carries the same extra context, such as a trace id, use [`UseCase.context`](/hexok/concepts/use-case/context/) instead. That page covers the context argument, guards, and hooks.
@@ -20,7 +20,7 @@ Publishing a post is a story with a beginning and an end. Load the post, apply t
 `PublishPost` receives the repository and the event publisher. `execute` is the story. Callers see the input and return types you annotate.
 
 ```ts
-class PublishPost extends UseCase('post.publish') {
+class PublishPost extends UseCase('posts.publish') {
   constructor(
     private readonly deps: {
       posts: PostRepository
@@ -46,16 +46,16 @@ Pass every port on `deps`, including a use case with one port. Put the core port
 
 ## API
 
-`UseCase(token)` returns the class you extend. `token` is a string literal, such as `'post.publish'`.
+`UseCase(token)` returns the class you extend. `token` is a string literal, such as `'posts.publish'`.
 
 | Member | Role |
 | --- | --- |
 | `PublishPost.token` | The name you passed in. |
 | `execute(input)` | Required. Annotate the input and the return type on the subclass. Callers of that class see those types. |
-| `constructor` | Ports arrive on `deps`. Optional instance settings arrive on `config`. Call `super()`. |
+| `constructor` | Ports arrive on `deps`. Optional instance settings arrive on `config`. Call `super()`. A use case with no ports may omit the constructor. |
 
 Declare `execute` as a method. The class is incomplete until you do, and the compiler reports the missing method.
 
-`execute` receives the input you declare and returns what you declare. Checking that input is the application's job: a guard on a [context family](/hexok/concepts/use-case/context/), or the first lines of `execute`. A refusal inside the method throws a catalog member.
+`execute` receives the input you declare and returns what you declare. Plain `UseCase(token)` does not parse that input. A [context family](/hexok/concepts/use-case/context/) parses when the factory calls `.parseInput()`, or when a guard returns `{ input }`. A refusal inside the method throws a catalog member.
 
 Per-call context, guards, and hooks live on the factory from [`UseCase.context`](/hexok/concepts/use-case/context/). Members of that family extend the factory.

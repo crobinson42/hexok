@@ -3,7 +3,7 @@
 A use case is one thing a caller can do: publish a post, save a draft, subscribe an email address. Name it with `UseCase` and write the story in `execute`. The ports it needs arrive through the constructor.
 
 ```ts
-class PublishPost extends UseCase('post.publish') {}
+class PublishPost extends UseCase('posts.publish') {}
 ```
 
 When every call in a family carries the same extra context, such as a trace id or the caller IP, use `UseCase.context` below. Plain `UseCase(token)` has `execute(input)` and never wraps that method.
@@ -17,7 +17,7 @@ Publishing a post is a story with a beginning and an end. Load the post, apply t
 `PublishPost` receives the repository and the event publisher. `execute` is the story. Callers see the input and return types you annotate.
 
 ```ts
-class PublishPost extends UseCase('post.publish') {
+class PublishPost extends UseCase('posts.publish') {
   constructor(
     private readonly deps: {
       posts: PostRepository;
@@ -37,21 +37,21 @@ class PublishPost extends UseCase('post.publish') {
 }
 ```
 
-The application constructs `PublishPost` with concrete adapters (`new PublishPost({ posts, events })`) and calls `execute` from a gateway. One action is one class and one token. Pass every port on `deps`, including a use case with one port. Put the core port first in the type. `deps` may also include an [application service](application-service.md) when several use cases share a load-then-rule script, such as `new SavePost({ posts, membership })`. That class is not a port. Optional flags chosen for that long-lived instance are a second argument, `config`. A value the caller sends on one request stays on `execute`'s input. A value declared for the whole context family stays on the factory's static spec. A caller who can save a draft and later publish it gets `SavePost` (`post.save`) and `PublishPost` (`post.publish`).
+The application constructs `PublishPost` with concrete adapters (`new PublishPost({ posts, events })`) and calls `execute` from a gateway. One action is one class and one token. Pass every port on `deps`, including a use case with one port. Put the core port first in the type. `deps` may also include an [application service](application-service.md) when several use cases share a load-then-rule script, such as `new SavePost({ posts, membership })`. That class is not a port. Optional flags chosen for that long-lived instance are a second argument, `config`. A value the caller sends on one request stays on `execute`'s input. A value declared for the whole context family stays on the factory's static spec. A caller who can save a draft and later publish it gets `SavePost` (`posts.save`) and `PublishPost` (`posts.publish`).
 
 Declare `execute` as a method. A class field, or an assignment after `super()`, is the wrong shape. The class is incomplete until `execute` exists, and the compiler reports the missing method.
 
-`execute` receives the input you declare and returns what you declare. Checking that input is the application's job: a guard on a context family, or the first lines of `execute`. Hexok does not validate `execute` and does not read a static key named `input`.
+`execute` receives the input you declare and returns what you declare. Plain `UseCase(token)` does not parse that input. A context family parses when the factory calls `.parseInput()`, or when a guard returns `{ input }`. Otherwise the method receives the caller's argument.
 
 ## API
 
-`UseCase(token)` returns the class you extend. `token` is a string literal, such as `'post.publish'`.
+`UseCase(token)` returns the class you extend. `token` is a string literal, such as `'posts.publish'`.
 
 | Member | Role |
 | --- | --- |
 | `PublishPost.token` | The name you passed in. |
 | `execute(input)` | Required. Annotate the input and the return type on the subclass. |
-| `constructor` | Ports and application services arrive on `deps`. Optional instance settings arrive on `config`. Call `super()`. |
+| `constructor` | Ports and application services arrive on `deps`. Optional instance settings arrive on `config`. Call `super()`. A use case with no ports may omit the constructor. |
 
 A subclass of plain `UseCase(token)` takes one argument. Adding a context argument there is a type error. Reach for the family factory instead.
 
@@ -68,7 +68,7 @@ const ApiUseCase = UseCase.context<ApiContext>().guard((call) => {
   if (call.ctx.traceId.length < 1) throw BlogError.TraceIdMissing();
 });
 
-class PublishPost extends ApiUseCase('post.publish') {
+class PublishPost extends ApiUseCase('posts.publish') {
   constructor(
     private readonly deps: {
       posts: PostRepository;
@@ -93,7 +93,7 @@ class PublishPost extends ApiUseCase('post.publish') {
 await new PublishPost({ posts, events }).execute({ traceId: 'req-1' }, { id: 'p1' });
 ```
 
-A member that needs a static contract, such as a permission string or an input schema the application will read, declares that contract as the second type argument. The schema is data the guard can read. Validating the input stays in the guard or in `execute`.
+A member that needs a static contract, such as a permission string or an input schema, declares that contract as the second type argument. Those values are copied onto the class. Call `.parseInput()` when `Spec` includes `input: StandardSchemaV1`. That guard validates `spec.input` and hands later stages the schema output. A guard can replace the input itself by returning `{ input }`.
 
 ```ts
 const ActorUseCase = UseCase.context<
@@ -103,7 +103,7 @@ const ActorUseCase = UseCase.context<
   if (call.spec.permission.length < 1) throw BlogError.Forbidden();
 });
 
-class PublishPost extends ActorUseCase('post.publish', {
+class PublishPost extends ActorUseCase('posts.publish', {
   permission: 'posts.publish',
 }) {
   async execute(
@@ -140,7 +140,7 @@ A guard and `preExecute` receive `{ ctx, spec, token, input }`.
 | `ctx` | The context the caller passed. |
 | `spec` | The static contract, typed as `Spec`. A guard sees `permission: string` even when one member passed the literal `'posts.publish'`. |
 | `token` | This member's token. |
-| `input` | The second argument the caller passed to `execute`. Typed `unknown`. The method receives that same value. |
+| `input` | The current input. Typed `unknown`. It starts as the argument the caller passed to `execute`. A guard that returns `{ input }` replaces it for later guards, hooks, and `execute`. |
 
 `UseCase.GuardParameters<typeof ApiUseCase>` is that call. `UseCase.Ctx<typeof ApiUseCase>` is `ctx`.
 
@@ -148,7 +148,35 @@ Family hook `input` stays `unknown` on purpose. One factory hook is checked agai
 
 ### Guards
 
-A guard is `(call) => void | Promise<void>`. Guards run before `execute`, and outside the hook `try`. A throw from a guard skips `preExecute`, `postExecute`, `onCatch`, and `onFinally`. A zero-argument guard typechecks. A one-argument guard receives the call, not the bare context.
+A guard returns `void` or `{ readonly input: unknown }`, or a promise of either. Guards run before `execute`, and outside the hook `try`. A throw from a guard skips `preExecute`, `postExecute`, `onCatch`, and `onFinally`. A zero-argument guard typechecks. A one-argument guard receives the call, not the bare context.
+
+`void` leaves the current input alone. `{ input }` replaces it. The next guard receives the replaced call. Detection is `'input' in result`, so a parsed `undefined` is kept. A later `void` does not clear an earlier replacement.
+
+`.parseInput()` appends that replacement for `spec.input`. It runs `validate` and returns `{ input: parsed.value }`. It is typed only when `Spec` includes `input: StandardSchemaV1`. A second call throws `hexok: UseCase input is already parsed`. A schema failure throws `CodedError` code `VALIDATION` with the message `` `${token} input is invalid` ``. Async schemas still throw `hexok: async schemas belong at the application edge`. Register `.parseInput()` before guards that should see the parsed value. Guards run in registration order.
+
+Annotate `execute` once with the schema output. `.parseInput()` has already applied defaults and trims, so that is the value the method receives. For Zod, the annotation is `z.output<typeof schema>`. `Infer` is that same output for any Standard Schema.
+
+```ts
+const saveUserInput = z.object({ name: z.string().trim().default('anon') });
+
+const SaveUserUseCase = UseCase.context<
+  { traceId: string },
+  { input: StandardSchemaV1 }
+>().parseInput();
+
+class SaveUser extends SaveUserUseCase('user.save', {
+  input: saveUserInput,
+}) {
+  async execute(
+    ctx: UseCase.Ctx<typeof SaveUserUseCase>,
+    input: z.output<typeof saveUserInput>,
+  ): Promise<{ name: string }> {
+    return { name: input.name };
+  }
+}
+```
+
+The body sees `name: string`. A typed caller passes `name`. A JSON body may omit it, and `.parseInput()` fills `'anon'` before `execute`. Plain `UseCase(token)` does not parse.
 
 ### Hooks
 
@@ -161,8 +189,8 @@ A guard is `(call) => void | Promise<void>`. Guards run before `execute`, and ou
 | `onCatch(call, state)` | When `preExecute`, the method, or `postExecute` throws. | `call.error` is that error. The return value is ignored. The original error is thrown again. |
 | `onFinally(call, state)` | After a successful return or a caught failure. | `call.status` is `'success'` with `result`, or `'failure'` with `error`. |
 
-The pipeline is: guards, then `preExecute`, then the method with the caller's argument, then `postExecute`, then `onCatch` which rethrows, then `onFinally`. `postExecute` runs only after `preExecute` returns. `onFinally` always runs for attempts that entered the hooks. State is local to that invocation. Overlapping `execute` calls do not share it.
+The pipeline is: guards in registration order, then `preExecute`, then the method with the current input, then `postExecute`, then `onCatch` which rethrows, then `onFinally`. `postExecute` runs only after `preExecute` returns. `onFinally` always runs for attempts that entered the hooks. State is local to that invocation. Overlapping `execute` calls do not share it.
 
-The method receives the caller's input, and the caller receives the method's return value. Hooks do not replace either one. Record success in `postExecute` and the failure in `onCatch`. Finish a span in `onFinally`, which runs for both outcomes. A throw inside `onCatch` replaces the error after `onFinally` has seen the original one.
+The caller receives the method's return value. Hooks do not replace that return value. They see the input the guards left. Record success in `postExecute` and the failure in `onCatch`. Finish a span in `onFinally`, which runs for both outcomes. A throw inside `onCatch` replaces the error after `onFinally` has seen the original one.
 
 There is no `around` hook. Leave `AsyncLocalStorage` to the application.

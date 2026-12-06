@@ -1,7 +1,8 @@
 // biome-ignore-all lint/complexity/noUselessConstructor: protected base constructors are not publicly constructable
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
-import type { SchemaSource } from './index.js';
+import { CodedError } from './coded-error.js';
+import type { InferInput, SchemaSource } from './index.js';
 import { type InferSchema, Schema } from './schema.js';
 import type { StandardSchemaV1 } from './standard-schema.js';
 import { UseCase } from './use-case.js';
@@ -13,6 +14,28 @@ const querySchema = z.object({
 });
 
 describe('UseCase', () => {
+  it('constructs a subclass that declares no constructor', async () => {
+    class Ping extends UseCase('ping') {
+      override async execute(): Promise<string> {
+        return 'pong';
+      }
+    }
+
+    await expect(new Ping().execute()).resolves.toBe('pong');
+  });
+
+  it('constructs a context subclass that declares no constructor', async () => {
+    const ApiUseCase = UseCase.context<ApiContext>();
+
+    class Ping extends ApiUseCase('ping') {
+      override async execute(ctx: ApiContext): Promise<string> {
+        return ctx.sessionId;
+      }
+    }
+
+    await expect(new Ping().execute({ sessionId: 's1' })).resolves.toBe('s1');
+  });
+
   it('types a one-argument execute and rejects a second factory argument', async () => {
     class CreateUser extends UseCase('user.create') {
       constructor() {
@@ -690,5 +713,131 @@ describe('UseCase.context', () => {
     expect(Kept.token).toBe('user.find');
     expect(Kept.permission).toBe('users.read');
     expect(new Kept()).toBeInstanceOf(Kept);
+  });
+
+  it('lets a guard replace the input for later guards and execute', async () => {
+    const seen: unknown[] = [];
+    const Api = UseCase.context<ApiContext>()
+      .guard((call) => {
+        seen.push(call.input);
+        return { input: { query: 'trimmed' } };
+      })
+      .guard((call) => {
+        seen.push(call.input);
+      });
+
+    class Find extends Api('user.find') {
+      constructor() {
+        super();
+      }
+
+      override async execute(
+        _ctx: ApiContext,
+        input: { query: string },
+      ): Promise<string> {
+        seen.push(input);
+        return input.query;
+      }
+    }
+
+    await expect(
+      new Find().execute({ sessionId: 's' }, { query: ' ada ' }),
+    ).resolves.toBe('trimmed');
+    expect(seen).toEqual([
+      { query: ' ada ' },
+      { query: 'trimmed' },
+      { query: 'trimmed' },
+    ]);
+  });
+
+  it('keeps an earlier replacement when a later guard returns void', async () => {
+    let body: unknown;
+    const Api = UseCase.context<ApiContext>()
+      .guard(() => ({ input: 'kept' }))
+      .guard(() => undefined);
+
+    class Echo extends Api('echo') {
+      constructor() {
+        super();
+      }
+
+      override async execute(_ctx: ApiContext, input: string): Promise<string> {
+        body = input;
+        return input;
+      }
+    }
+
+    await expect(new Echo().execute({ sessionId: 's' }, 'raw')).resolves.toBe(
+      'kept',
+    );
+    expect(body).toBe('kept');
+  });
+
+  it('parses spec.input and passes the schema output to execute', async () => {
+    const nameSchema = z.object({
+      name: z.string().trim().default('anon'),
+    });
+    let pre: unknown;
+    let body: { name: string } | undefined;
+    const Api = UseCase.context<ApiContext, { input: StandardSchemaV1 }>()
+      .parseInput()
+      .hooks({
+        preExecute: (call) => {
+          pre = call.input;
+        },
+      });
+
+    class Save extends Api('user.save', { input: nameSchema }) {
+      constructor() {
+        super();
+      }
+
+      override async execute(
+        _ctx: ApiContext,
+        _input: InferInput<(typeof Save)['input']>,
+      ): Promise<{ name: string }>;
+      override async execute(
+        _ctx: ApiContext,
+        input: { name: string },
+      ): Promise<{ name: string }> {
+        body = input;
+        return { name: input.name };
+      }
+    }
+
+    const save = new Save();
+    expectTypeOf(save.execute).parameters.toEqualTypeOf<
+      [ApiContext, { name?: string }]
+    >();
+    await expect(save.execute({ sessionId: 's' }, {})).resolves.toEqual({
+      name: 'anon',
+    });
+    expect(body).toEqual({ name: 'anon' });
+    expect(pre).toEqual({ name: 'anon' });
+    await expect(
+      save.execute({ sessionId: 's' }, { name: ' ada ' }),
+    ).resolves.toEqual({ name: 'ada' });
+
+    const invalid = await save
+      .execute({ sessionId: 's' }, { name: 1 } as unknown as { name?: string })
+      .then(
+        () => {
+          throw new Error('expected validation to throw');
+        },
+        (error: unknown) => error,
+      );
+    expect(invalid).toBeInstanceOf(CodedError);
+    expect(invalid).toMatchObject({
+      code: 'VALIDATION',
+      message: 'user.save input is invalid',
+    });
+
+    expect(() => Api.parseInput()).toThrow(
+      'hexok: UseCase input is already parsed',
+    );
+
+    const plain = UseCase.context<ApiContext>();
+    // @ts-expect-error parseInput requires spec.input
+    plain.parseInput();
   });
 });

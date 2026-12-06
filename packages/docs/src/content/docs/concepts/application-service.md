@@ -26,16 +26,18 @@ class Membership {
 
 ## Why it exists
 
-Save, publish, and unpublish all refuse a caller who is not a member of the post's organization. That check is one script. Putting it in each `execute` copies it. Putting it on a port lets an adapter skip the entity. The application service keeps the script in `app/` and the rule on the entity.
+Save, publish, and unpublish all refuse a caller who is not a member of the post's organization. That check is one script. Putting it in each `execute` copies it. Putting it on a port lets an adapter skip the entity. The application service keeps the script in the feature's `services/` and the rule on the entity.
 
 A use case is still one caller action. The service is not a use case. It has no token and no `execute`. Use cases that need it list it on `deps`.
 
 ## How it's used
 
-Put the class under `app/services/`. Take ports on `deps`. Call entity methods. Throw catalog members. Do not import a database client, a queue, or a vendor SDK.
+Put the class under `features/<feature>/services/` when one feature uses it, and under `shared/services/` when more than one does. Take ports on `deps`. Call entity methods. Throw catalog members. Do not import a database client, a queue, or a vendor SDK. Annotate a parsing use case's `execute` once with the schema output. For Zod, that is `z.output<typeof schema>`.
 
 ```ts
-class SavePost extends ApiUseCase('post.save', { input: savePostInput }) {
+class SavePost extends AuthenticatedUseCase('posts.save', {
+  input: savePostInput,
+}) {
   constructor(
     private readonly deps: {
       posts: PostRepository
@@ -47,8 +49,8 @@ class SavePost extends ApiUseCase('post.save', { input: savePostInput }) {
   }
 
   async execute(
-    ctx: UseCase.Ctx<typeof ApiUseCase>,
-    input: SavePostInput,
+    ctx: UseCase.Ctx<typeof AuthenticatedUseCase>,
+    input: z.output<typeof savePostInput>
   ): Promise<PostEntity> {
     await this.deps.membership.requireOrgMember(
       ctx.caller.userId,
@@ -67,7 +69,7 @@ Tests construct the real service with in-memory ports. Do not stub `requireOrgMe
 
 A [port](/hexok/concepts/port/) is a job with more than one implementation: memory, Redis, Resend. Membership policy has one correct implementation. `Port('Membership')` lets an adapter skip the entity.
 
-It is not an adapter. Adapters live in `infra/` and implement ports.
+It is not an adapter. Adapters live in `adapters/` and implement ports.
 
 It is not context. The per-call bag is facts such as `{ caller }`. A function on `ctx.auth` hides the user store behind the request.
 

@@ -3,15 +3,48 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "imports": {
+    "#data/*.js": {
+      "hexok-source": "./src/domain/data/*.ts",
+      "default": "./dist/domain/data/*.js"
+    },
+    "#shared/*.js": {
+      "hexok-source": "./src/app/shared/*.ts",
+      "default": "./dist/app/shared/*.js"
+    },
+    "#features/*.js": {
+      "hexok-source": "./src/app/features/*.ts",
+      "default": "./dist/app/features/*.js"
+    },
+    "#testing/*.js": {
+      "hexok-source": "./src/infra/testing/*.ts",
+      "default": "./dist/infra/testing/*.js"
+    },
+    "#adapters/*.js": {
+      "hexok-source": "./src/infra/adapters/*.ts",
+      "default": "./dist/infra/adapters/*.js"
+    },
+    "#composition/*.js": {
+      "hexok-source": "./src/servers/composition/*.ts",
+      "default": "./dist/servers/composition/*.js"
+    },
+    "#config/*.js": {
+      "hexok-source": "./src/servers/config/*.ts",
+      "default": "./dist/servers/config/*.js"
+    },
+    "#edge/*.js": {
+      "hexok-source": "./src/servers/edge/*.ts",
+      "default": "./dist/servers/edge/*.js"
+    }
+  },
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
-    "start": "node dist/servers/http/main.js",
-    "start:worker": "node dist/servers/worker.js",
+    "start": "node dist/servers/composition/http.js",
+    "start:worker": "node dist/servers/composition/worker.js",
     "test": "vitest run",
     "type-check": "tsc --noEmit -p tsconfig.check.json",
     "lint": "biome check .",
-    "clean": "rm -rf dist *.tsbuildinfo",
-    "session:open": "node dist/servers/scripts/open-session.js"
+    "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
     "@hexok/auth": "*",

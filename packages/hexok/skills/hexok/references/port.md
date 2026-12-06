@@ -22,7 +22,7 @@ abstract class BlogEventPublisher extends Port('BlogEventPublisher') {
   abstract publish(event: EventInstance<typeof BlogEvents>): Promise<void>;
 }
 
-class PublishPost extends UseCase('post.publish') {
+class PublishPost extends UseCase('posts.publish') {
   constructor(
     private readonly deps: {
       posts: PostRepository;
@@ -48,7 +48,7 @@ Search for an existing port before adding one. A second seam is a second `Port(.
 
 ## What is not a port
 
-A port is a job with more than one implementation: memory in a test, Redis in the API, Resend for mail. Shared policy that has one correct implementation is an [application service](application-service.md). Requiring organization membership loads a user and runs `User.requireMember`. That script belongs in `app/`. `Port('Membership')` lets an adapter skip the entity. Do not put that check on the request context either.
+A port is a job with more than one implementation: memory in a test, Redis in the API, Resend for mail. Shared policy that has one correct implementation is an [application service](application-service.md). Requiring organization membership loads a user and runs `User.requireMember`. That script belongs in `features/posts/services/`. `Port('Membership')` lets an adapter skip the entity. Do not put that check on the request context either.
 
 ## API
 

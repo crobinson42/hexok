@@ -3,7 +3,7 @@
 An event handler is the work that follows one event. Name the handler and pass the event class. `handle` receives an instance of that event. Ports, such as a mail sender, arrive through the constructor.
 
 ```ts
-class EmailSubscribers extends EventHandler('email.subscribers', PostPublished) {}
+class EmailSubscribers extends EventHandler('posts.emailSubscribers', PostPublished) {}
 ```
 
 The application subscribes the handler. An in-process dispatcher or a queue worker calls `handle` once it has the event. The handler does not subscribe itself.
@@ -17,7 +17,7 @@ The use case that publishes a post is finished once the post is saved and the ev
 `EmailSubscribers` loads the subscriber list and sends one mail per address. The published post is `event.payload`.
 
 ```ts
-class EmailSubscribers extends EventHandler('email.subscribers', PostPublished) {
+class EmailSubscribers extends EventHandler('posts.emailSubscribers', PostPublished) {
   constructor(
     private readonly deps: {
       subscribers: SubscriberDirectory;

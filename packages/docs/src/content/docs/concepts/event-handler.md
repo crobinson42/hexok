@@ -6,7 +6,7 @@ description: The work that follows one event. Ports come in through the construc
 An event handler is the work that follows one [event](/hexok/concepts/event/). You name the handler and pass the event class. `handle` receives an instance of that event. Ports, such as a mail sender, arrive through the constructor.
 
 ```ts
-class EmailSubscribers extends EventHandler('email.subscribers', PostPublished) {}
+class EmailSubscribers extends EventHandler('posts.emailSubscribers', PostPublished) {}
 ```
 
 Your application subscribes the handler. An in-memory dispatcher or a queue worker calls `handle` once it has the event.
@@ -20,7 +20,7 @@ The use case that publishes a post is finished once the post is saved and the ev
 `EmailSubscribers` loads the subscriber list and sends one mail per address. The published post is `event.payload`. A worker, or the API process, constructs the handler with its ports and calls `handle` after it has the event object.
 
 ```ts
-class EmailSubscribers extends EventHandler('email.subscribers', PostPublished) {
+class EmailSubscribers extends EventHandler('posts.emailSubscribers', PostPublished) {
   constructor(
     private readonly deps: {
       subscribers: SubscriberDirectory

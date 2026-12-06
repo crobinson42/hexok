@@ -6,6 +6,11 @@ export type Infer<S extends StandardSchemaV1> = NonNullable<
   S['~standard']['types']
 >['output'];
 
+/** Input type of a Standard Schema V1 schema. What a caller passes before parsing. */
+export type InferInput<S extends StandardSchemaV1> = NonNullable<
+  S['~standard']['types']
+>['input'];
+
 /**
  * Validate `value` with a Standard Schema. Sync only.
  *

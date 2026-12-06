@@ -47,4 +47,4 @@ A rejected value throws [`CodedError`](/hexok/concepts/error/coded/) with code `
 
 Override `parse` to preprocess or postprocess. Override `check` when the check itself should change.
 
-`schemaDefinition(schema)` reads the Standard Schema out of either a Schema class or a raw Standard Schema. `InferSchema<S>` is the output type of either form. An async schema throws `Error` with the message `hexok: async schemas belong at the application edge`.
+`schemaDefinition(schema)` reads the Standard Schema out of either a Schema class or a raw Standard Schema. `InferSchema<S>` is the output type of either form. `Infer<S>` is the output of a raw Standard Schema. `InferInput<S>` is its input, the type a caller passes before parsing. An async schema throws `Error` with the message `hexok: async schemas belong at the application edge`.

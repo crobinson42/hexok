@@ -53,7 +53,7 @@ export declare namespace StandardSchemaV1 {
     readonly output: Output;
   }
 
-  /** Input type of a Standard Schema. Prefer hexok `Infer` for output. */
+  /** Input type of a Standard Schema. Prefer hexok `InferInput`. Prefer `Infer` for output. */
   export type InferInput<Schema extends StandardSchemaV1> = NonNullable<
     Schema['~standard']['types']
   >['input'];

@@ -3,7 +3,8 @@
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
-    "lib": ["ES2024", "DOM"]
+    "lib": ["ES2024", "DOM"],
+    "customConditions": ["hexok-source"]
   },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"],

@@ -4,4 +4,7 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
   },
+  resolve: {
+    conditions: ['hexok-source', 'node', 'import', 'module', 'default'],
+  },
 });

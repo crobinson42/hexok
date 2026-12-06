@@ -4,43 +4,43 @@
   "private": true,
   "type": "module",
   "imports": {
-    "#data/*": {
-      "hexok-source": "./src/data/*",
-      "default": "./dist/data/*"
+    "#data/*.js": {
+      "hexok-source": "./src/domain/data/*.ts",
+      "default": "./dist/domain/data/*.js"
     },
-    "#shared/*": {
-      "hexok-source": "./src/shared/*",
-      "default": "./dist/shared/*"
+    "#shared/*.js": {
+      "hexok-source": "./src/app/shared/*.ts",
+      "default": "./dist/app/shared/*.js"
     },
-    "#features/*": {
-      "hexok-source": "./src/features/*",
-      "default": "./dist/features/*"
+    "#features/*.js": {
+      "hexok-source": "./src/app/features/*.ts",
+      "default": "./dist/app/features/*.js"
     },
-    "#testing/*": {
-      "hexok-source": "./src/testing/*",
-      "default": "./dist/testing/*"
+    "#testing/*.js": {
+      "hexok-source": "./src/infra/testing/*.ts",
+      "default": "./dist/infra/testing/*.js"
     },
-    "#adapters/*": {
-      "hexok-source": "./src/adapters/*",
-      "default": "./dist/adapters/*"
+    "#adapters/*.js": {
+      "hexok-source": "./src/infra/adapters/*.ts",
+      "default": "./dist/infra/adapters/*.js"
     },
-    "#composition/*": {
-      "hexok-source": "./src/composition/*",
-      "default": "./dist/composition/*"
+    "#composition/*.js": {
+      "hexok-source": "./src/servers/composition/*.ts",
+      "default": "./dist/servers/composition/*.js"
     },
-    "#config/*": {
-      "hexok-source": "./src/config/*",
-      "default": "./dist/config/*"
+    "#config/*.js": {
+      "hexok-source": "./src/servers/config/*.ts",
+      "default": "./dist/servers/config/*.js"
     },
-    "#edge/*": {
-      "hexok-source": "./src/edge/*",
-      "default": "./dist/edge/*"
+    "#edge/*.js": {
+      "hexok-source": "./src/servers/edge/*.ts",
+      "default": "./dist/servers/edge/*.js"
     }
   },
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
-    "start": "node dist/composition/http.js",
-    "start:worker": "node dist/composition/worker.js",
+    "start": "node dist/servers/composition/http.js",
+    "start:worker": "node dist/servers/composition/worker.js",
     "test": "vitest run",
     "type-check": "tsc --noEmit -p tsconfig.check.json",
     "lint": "biome check .",

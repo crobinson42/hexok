@@ -1,5 +1,23 @@
 # hexok
 
+## 2.4.0
+
+### Minor Changes
+
+- [#67](https://github.com/crobinson42/hexok/pull/67) [`28376e9`](https://github.com/crobinson42/hexok/commit/28376e94fbf43b62a22601eb7cbf51ce25ed969b) Thanks [@crobinson42](https://github.com/crobinson42)! - A `UseCase.context` guard may return `{ input }` so later guards, hooks, and `execute` see that value. `.parseInput()` validates `spec.input` and passes the schema output to `execute`. `InferInput` is the schema's input type.
+
+### Patch Changes
+
+- [#67](https://github.com/crobinson42/hexok/pull/67) [`28376e9`](https://github.com/crobinson42/hexok/commit/28376e94fbf43b62a22601eb7cbf51ce25ed969b) Thanks [@crobinson42](https://github.com/crobinson42)! - The skill says `src/config/` parses the environment into typed values and composition receives those values.
+
+- [#67](https://github.com/crobinson42/hexok/pull/67) [`28376e9`](https://github.com/crobinson42/hexok/commit/28376e94fbf43b62a22601eb7cbf51ce25ed969b) Thanks [@crobinson42](https://github.com/crobinson42)! - The skill describes the app template layout: `data/`, `shared/`, `features/<feature>/`, and `compose.ts`. Use-case samples use `posts.publish`. Application services live in `features/<feature>/services/` or `shared/services/`.
+
+- [#67](https://github.com/crobinson42/hexok/pull/67) [`28376e9`](https://github.com/crobinson42/hexok/commit/28376e94fbf43b62a22601eb7cbf51ce25ed969b) Thanks [@crobinson42](https://github.com/crobinson42)! - The skill no longer lists `src/admin/` in the app template layout.
+
+- [#67](https://github.com/crobinson42/hexok/pull/67) [`28376e9`](https://github.com/crobinson42/hexok/commit/28376e94fbf43b62a22601eb7cbf51ce25ed969b) Thanks [@crobinson42](https://github.com/crobinson42)! - A parsing use case annotates `execute` once with the schema output. For Zod, that is `z.output<typeof schema>`.
+
+- [#67](https://github.com/crobinson42/hexok/pull/67) [`28376e9`](https://github.com/crobinson42/hexok/commit/28376e94fbf43b62a22601eb7cbf51ce25ed969b) Thanks [@crobinson42](https://github.com/crobinson42)! - The `UseCase` base constructor is public. A use case with no ports can omit its constructor and still be built with `new`.
+
 ## 2.3.1
 
 ### Patch Changes

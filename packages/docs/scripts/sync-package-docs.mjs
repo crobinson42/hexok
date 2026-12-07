@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,6 +8,8 @@ const docsRoot = path.resolve(
 );
 const packagesRoot = path.resolve(docsRoot, '..');
 const outDir = path.join(docsRoot, 'src/content/docs/packages');
+const publicRoot = path.join(docsRoot, 'public');
+const siteOrigin = 'https://crobinson42.github.io/hexok';
 const check = process.argv.includes('--check');
 
 const packages = await loadPackages();
@@ -27,6 +29,7 @@ if (check) {
   }
 } else {
   await writePages(expected);
+  await writeAgentDocs(packages);
 }
 
 async function loadPackages() {
@@ -171,4 +174,47 @@ async function writePages(pages) {
   for (const [name, content] of pages) {
     await writeFile(path.join(outDir, name), content);
   }
+}
+
+// The agent docs ship in the `hexok` npm package (`agent/hexok.md`). The site
+// also serves the latest copy for agents that cannot read `node_modules`
+// (Yarn PnP, a repo without an install). The files mirror the repo layout under
+// `packages/hexok/agent/`, so their relative links resolve, and `llms.txt`
+// indexes them (https://llmstxt.org). Both are generated and gitignored.
+async function writeAgentDocs(listed) {
+  const served = path.join(publicRoot, 'packages');
+  await rm(served, { recursive: true, force: true });
+  await cp(
+    path.join(packagesRoot, 'hexok/agent'),
+    path.join(served, 'hexok/agent'),
+    { recursive: true },
+  );
+  const url = (rel) => `${siteOrigin}/${rel}`;
+  const refs = (await readdir(path.join(packagesRoot, 'hexok/agent/hexok')))
+    .filter((name) => name.endsWith('.md'))
+    .sort();
+  const lines = [
+    '# hexok',
+    '',
+    '> Hexagonal TypeScript: Schema, Entity, UseCase, Port, Adapter, Mapper, Event, EventCatalog, EventHandler, and Errors. These are the agent docs the hexok npm package ships at `node_modules/hexok/agent/hexok.md`, served here at the latest release.',
+    '',
+    'Start with the entry file. It has the package catalog and the concept table. Prefer the copy in `node_modules` when installed: it matches your version.',
+    '',
+    '## Agent docs',
+    '',
+    `- [hexok (entry file)](${url('packages/hexok/agent/hexok.md')}): how to use the docs, the package catalog, the concept table`,
+    ...refs.map(
+      (name) =>
+        `- [${name.replace(/\.md$/, '')}](${url(`packages/hexok/agent/hexok/${name}`)})`,
+    ),
+    '',
+    '## Packages',
+    '',
+    ...listed.map(
+      (pkg) =>
+        `- [${pkg.name}](${url(`packages/${pkg.dirName}/`)}): ${pkg.description}`,
+    ),
+    '',
+  ];
+  await writeFile(path.join(publicRoot, 'llms.txt'), lines.join('\n'));
 }

@@ -6,13 +6,16 @@ Import them from `hexok`. There is no HTTP layer and no composition root in this
 
 `UseCase.context<Ctx, Spec>()` is a family factory for a per-call context, optional guards, optional hooks, and required statics. The optional argument is a settings object with no keys yet. Pass nothing. `{}` is allowed. `guard` and `hooks` are methods, not fields of that object. A missing `<Ctx>` type argument is a type error. `Spec` defaults to no required statics. `.guard(fn)` and `.hooks(def)` each return the same factory. Order does not matter. Either may be omitted. Another `.guard()` runs after guards already registered. A second `.hooks()` throws `hexok: UseCase hooks are already set` when the factory is created, if the first registration had at least one callback. An empty `.hooks({})` does not register hooks and does not wrap `execute`. The call is `{ ctx, spec, token, input }`. `input` starts as the argument passed to `execute`. Hexok does not parse it unless the factory calls `.parseInput()` or a guard returns `{ input }`. When it does, later guards, hooks, and `execute` see that value. A guard that returns `void` leaves the current input alone. `.parseInput()` validates `spec.input` and passes the schema output to `execute`. A second call throws `hexok: UseCase input is already parsed`. Callers of a parsing member use an `InferInput` signature. The implementation signature uses `Infer`. `UseCase.GuardParameters<typeof Factory>` is that call. `UseCase.Ctx<typeof Factory>` is that `ctx`. Pass the factory. `.hooks` infers the value returned from `preExecute` as the `state` argument of `postExecute`, `onCatch`, and `onFinally`. If `preExecute` is omitted, that state is `void`. `postExecute` also receives `result`. `onFinally` receives `status: 'success'` with `result`, or `status: 'failure'` with `error`. The pipeline is guards in registration order (outside try), `preExecute`, the method with the current input, `postExecute`, `onCatch` then rethrow, `onFinally`. A guard throw does not enter the hooks. A throw inside `onCatch` replaces the error after `onFinally` sees the original one. `UseCase(token)` still has `execute(input)`.
 
-## Agent skill
+## Agent docs
 
-This package's repository includes an agent skill named `hexok`. It walks a feature from the user story through entities, use cases, events, adapters, the gateway, and where handlers run. Install it from GitHub. `npx skills update` refreshes that install from GitHub. The `hexok` npm package also ships the skill at `node_modules/hexok/skills/hexok`, at the version you installed.
+This package ships plain markdown for coding agents at `node_modules/hexok/agent/hexok.md`. It matches the installed version, and nothing syncs it. It lists every `@hexok/*` package, including ones this project has not installed, and links the concept references and the build steps. Add this line to `AGENTS.md`, or to `CLAUDE.md`, which Claude Code reads:
 
-```bash
-npx skills add crobinson42/hexok
-npx skills update
+```md
+This project uses hexok. Before you write a primitive or use a `@hexok/*` package, read `node_modules/hexok/agent/hexok.md`.
 ```
+
+`npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in this repository at the installed tag, or from [llms.txt](https://crobinson42.github.io/hexok/llms.txt).
+
+The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add crobinson42/hexok` is optional.
 
 The root [README](../../README.md) shows the shape. Tokens and schemas are arguments of each primitive, so they cannot be forgotten. `execute`, `handle`, and port methods are abstract, so a missing method is a compiler error on the class. `start`, `stop`, `parse`, and `set` are concrete methods you can override.

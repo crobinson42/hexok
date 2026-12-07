@@ -1,5 +1,13 @@
 # hexok
 
+## 2.5.0
+
+### Minor Changes
+
+- [#69](https://github.com/crobinson42/hexok/pull/69) [`c55853b`](https://github.com/crobinson42/hexok/commit/c55853b7b8b0fadfa88fd679a96236bdee7a4d34) Thanks [@crobinson42](https://github.com/crobinson42)! - The agent docs ship as plain markdown at `node_modules/hexok/agent/hexok.md`. The entry file lists every `@hexok/*` package, including ones a project has not installed, and links the concept references (`agent/hexok/*.md`), the build steps, and the conventions. `npx hexok` adds a one-line pointer to the project's `AGENTS.md` or `CLAUDE.md`. It is safe to run twice, and `--dry-run` previews the change. The `hexok` skill is now a short stub that points at the entry file, and the references moved from `skills/hexok/references/` to `agent/hexok/`.
+  
+  To migrate: run `npx hexok` (use `--file CLAUDE.md` when both files exist, because Claude Code reads only `CLAUDE.md`), delete the old synced `hexok` skill folder by hand from each agent skill directory, and remove `npx skills update` from scripts, CI, and docs.
+
 ## 2.4.0
 
 ### Minor Changes

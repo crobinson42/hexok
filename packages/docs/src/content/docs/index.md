@@ -15,14 +15,17 @@ The package is [hexok](https://www.npmjs.com/package/hexok) on npm. The reposito
 
 Company infrastructure packages are documented on [Packages](/hexok/packages/). [Company infrastructure](/hexok/infrastructure/) says how they sit beside `hexok`.
 
-## Agent skill
+## Agent docs
 
-The repository includes an agent skill named `hexok`. It walks a feature from the user story through entities, use cases, events, adapters, the gateway, and where handlers run. Install it from GitHub. `npx skills update` refreshes that install from GitHub. The `hexok` npm package also ships the skill at `node_modules/hexok/skills/hexok`, at the version you installed.
+The `hexok` npm package ships plain markdown for coding agents at `node_modules/hexok/agent/hexok.md`. It matches the installed version, and nothing syncs it. It lists every `@hexok/*` package, including ones a project has not installed, and links the concept references and the build steps. Add this line to `AGENTS.md`, or to `CLAUDE.md`, which Claude Code reads:
 
-```bash
-npx skills add crobinson42/hexok
-npx skills update
+```md
+This project uses hexok. Before you write a primitive or use a `@hexok/*` package, read `node_modules/hexok/agent/hexok.md`.
 ```
+
+`npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in the [repository](https://github.com/crobinson42/hexok/tree/main/packages/hexok/agent) at the installed tag, or from [llms.txt](https://crobinson42.github.io/hexok/llms.txt).
+
+The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add crobinson42/hexok` is optional.
 
 ## Layers
 

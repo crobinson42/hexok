@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Hexok is a TypeScript kit for hexagonal software. This file is for agents working on this repository. The agent skill for building apps with hexok is in `packages/hexok/skills/hexok/`.
+Hexok is a TypeScript kit for hexagonal software. This file is for agents working on this repository. The agent docs for building apps with hexok are in `packages/hexok/agent/`.
 
 ## Scope gate
 
@@ -37,10 +37,11 @@ Run from the repository root.
 
 ```bash
 npm ci
-npm run lint         # biome check
+npm run lint         # biome check, then check:agent-docs
 npm run type-check
 npm run test         # vitest
 npm run build        # tsc -b
+npm run check:pack   # run after build: tarball contents of every package
 ```
 
 Scope a task to one workspace and its dependencies with a Turbo filter:
@@ -58,7 +59,7 @@ The docs site runs with `npm run dev --workspace=@hexok/docs`.
 
 ## Before you finish
 
-CI runs `lint`, `type-check`, `test`, and `build` in that order. Run all four.
+CI runs `lint`, `type-check`, `test`, and `build` in that order, then `check:pack`. Run all five. `lint` includes `check:agent-docs`.
 
 Files named `*.integration.test.ts` need Redis. They skip when `REDIS_URL` is unset, and they throw when `CI` is set without it. Run them locally with:
 
@@ -76,7 +77,7 @@ REDIS_URL=redis://127.0.0.1:6379 npm run test
 
 ## Adding a package
 
-Copy the `package.json` scripts, `tsconfig.json`, `tsconfig.check.json`, and `vitest.config.ts` from a sibling package. Add the package to the `references` in the root `tsconfig.json`. A package that will publish needs a changeset and a `README.md`. That README is its docs page. Do not add a hand-written page under `concepts/` for a package.
+Copy the `package.json` scripts, `tsconfig.json`, `tsconfig.check.json`, and `vitest.config.ts` from a sibling package. Add the package to the `references` in the root `tsconfig.json`. A package that will publish needs a changeset and a `README.md`. That README is its docs page. Do not add a hand-written page under `concepts/` for a package. Add a row for it to the catalog in `packages/hexok/agent/hexok.md`. `check:agent-docs` fails without one.
 
 ## Changesets
 
@@ -102,12 +103,14 @@ A change to a hexok primitive's public behavior usually touches more than `src`:
 
 - the primitive table and examples in the root `README.md`
 - the concept page under `packages/docs/src/content/docs/concepts/`
-- the skill reference under `packages/hexok/skills/hexok/references/`
+- the agent reference under `packages/hexok/agent/hexok/`
 - `examples/app-template` when it uses that primitive
 
 A published package other than `hexok` does not get a concept page. Its README is the docs page. The docs `dev` and `build` scripts copy it to `packages/docs/src/content/docs/packages/`. Those files are generated and gitignored. Do not edit them. The copy fails when a published package has no README.
 
-The skill ships inside the `hexok` npm package (`files` includes `skills`), so a stale reference reaches users. Application services are documented in `packages/hexok/skills/hexok/references/application-service.md` and the matching concept page. They are not a hexok primitive.
+The agent docs ship inside the `hexok` npm package (`files` includes `agent`), so a stale reference reaches users. Consumers read them at `node_modules/hexok/agent/hexok.md`. That entry file holds the catalog of every published package, so a new published package needs a catalog row in the same change. `packages/hexok/skills/hexok/SKILL.md` is a stub that points at the entry file. It is the only `SKILL.md` that ships. Do not copy content into it. Application services are documented in `packages/hexok/agent/hexok/application-service.md` and the matching concept page. They are not a hexok primitive.
+
+Agent docs are plain markdown with no frontmatter. Do not run a formatter over `agent/**/*.md`. It reflows the tables and grows the entry file past its byte ceiling. `npm run check:agent-docs` enforces the ceiling, the catalog, and the links. `npm run check:pack` packs every package and checks the tarballs. The `hexok` bin (`src/init.ts`) writes the pointer line into a consumer's `AGENTS.md`. Keep that line in step with the root `README.md`. A test compares them. The bin is not in `exports`, and library code never imports it.
 
 ## Commits
 
@@ -123,4 +126,4 @@ Use `feat`, `fix`, `docs`, `ci`, `chore`, and `style`.
 
 ## Writing
 
-Docs, READMEs, and the skill use short, plain, declarative sentences. Say what the code does. Match that voice.
+Docs, READMEs, and the agent docs use short, plain, declarative sentences. Say what the code does. Match that voice.

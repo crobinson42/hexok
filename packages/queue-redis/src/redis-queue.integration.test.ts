@@ -136,6 +136,204 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     return { queue, proxy };
   }
 
+  it('serves every subscription on two connections, and one publish reaches every group of its topic', async () => {
+    const url = process.env.REDIS_URL ?? '';
+    const name = `hexok-it-${randomUUID()}`;
+    const prefix = newPrefix();
+    const queue = new RedisQueue({
+      redis: { url, options: { connectionName: name } },
+      keyPrefix: prefix,
+      blockMs: 200,
+      stopTimeoutMs: 1000,
+    });
+    queues.push(queue);
+    await queue.start();
+    const admin = probe();
+    const connections = async () =>
+      String(await admin.client('LIST'))
+        .split('\n')
+        .filter((line) => line.includes(` name=${name} `)).length;
+    const topics = ['a', 'b', 'c', 'd'];
+    const groups = ['g1', 'g2', 'g3'];
+    const seen = new Set<string>();
+    for (const topic of topics) {
+      for (const group of groups) {
+        await subscribe(queue, topic, {
+          consumerGroup: group,
+          handler: async (message) => {
+            seen.add(`${topic}:${group}:${String(message.payload)}`);
+          },
+        });
+      }
+    }
+    await waitFor(async () => (await connections()) === 2);
+    // A burst on every topic, after the doorbell is already blocked.
+    for (const topic of topics) {
+      for (let n = 0; n < 5; n += 1) await queue.publish(topic, n);
+    }
+    await waitFor(() => seen.size === topics.length * groups.length * 5);
+    for (const topic of topics) {
+      for (const group of groups) {
+        const pending = (await admin.xpending(`${prefix}${topic}`, group)) as [
+          number,
+          ...unknown[],
+        ];
+        expect(pending[0]).toBe(0);
+      }
+    }
+    // The doorbell stays while any subscription does.
+    for (const topic of topics.slice(1)) {
+      for (const group of groups) {
+        await queue.unsubscribe(topic, { consumerGroup: group });
+      }
+    }
+    expect(await connections()).toBe(2);
+    await queue.publish('a', 'late');
+    await waitFor(() => groups.every((g) => seen.has(`a:${g}:late`)));
+    for (const group of groups) {
+      await queue.unsubscribe('a', { consumerGroup: group });
+    }
+    await waitFor(async () => (await connections()) === 1);
+    await queue.stop();
+    await waitFor(async () => (await connections()) === 0);
+  });
+
+  it.each([
+    ['every connection drops', async (proxy: RedisProxy) => proxy.drop()],
+    [
+      'Redis refuses and drops, then comes back',
+      async (proxy: RedisProxy) => {
+        await proxy.refuse();
+        proxy.drop();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await proxy.restore();
+      },
+    ],
+  ])(
+    'the doorbell resumes when %s, without waiting for the fallback read',
+    async (_name, outage) => {
+      const proxy = await RedisProxy.start();
+      proxies.push(proxy);
+      const blockMs = 200;
+      const errors: unknown[] = [];
+      const queue = new RedisQueue({
+        redis: { host: proxy.host, port: proxy.port },
+        keyPrefix: newPrefix(),
+        blockMs,
+        // The fallback read runs every 30 s, so a delivery within the test's limit came through the doorbell.
+        visibilityMs: 60_000,
+        stopTimeoutMs: 1000,
+        logger: {
+          debug() {},
+          info() {},
+          warn() {},
+          error: (error) => errors.push(error),
+        },
+      });
+      queues.push(queue);
+      await queue.start();
+      const seen = new Map<string, number>();
+      const subs = [
+        ['a', 'g1'],
+        ['a', 'g2'],
+        ['b', 'g1'],
+      ] as const;
+      for (const [topic, group] of subs) {
+        await subscribe(queue, topic, {
+          consumerGroup: group,
+          handler: async (message) => {
+            seen.set(
+              `${topic}:${group}:${String(message.payload)}`,
+              Date.now(),
+            );
+          },
+        });
+      }
+      // The commands connection and the doorbell.
+      await waitFor(() => proxy.connections === 2);
+      await outage(proxy);
+      await waitFor(() => proxy.connections === 2);
+      for (const n of [1, 2]) {
+        const sent = Date.now();
+        await queue.publish('a', n);
+        await queue.publish('b', n);
+        const keys = subs.map(([topic, group]) => `${topic}:${group}:${n}`);
+        await waitFor(() => keys.every((key) => seen.has(key)));
+        for (const key of keys) {
+          expect(
+            (seen.get(key) ?? Number.POSITIVE_INFINITY) - sent,
+          ).toBeLessThan(3 * blockMs);
+        }
+      }
+      // Only connection errors from the outage, never a failed read.
+      for (const error of errors) {
+        expect(String(error)).not.toMatch(/XREAD|XREADGROUP/);
+      }
+    },
+  );
+
+  it('a topic subscribed while the doorbell blocks gets an entry published right after', async () => {
+    const url = process.env.REDIS_URL ?? '';
+    const prefix = newPrefix();
+    // A long block, so the second topic must join the doorbell's next read or be read by subscribe itself.
+    const queue = new RedisQueue({
+      redis: url,
+      keyPrefix: prefix,
+      blockMs: 2000,
+      stopTimeoutMs: 1000,
+    });
+    queues.push(queue);
+    await queue.start();
+    const seen: string[] = [];
+    await subscribe(queue, 'first', {
+      consumerGroup: 'workers',
+      handler: async (message) => {
+        seen.push(`first:${String(message.payload)}`);
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await subscribe(queue, 'second', {
+      consumerGroup: 'workers',
+      handler: async (message) => {
+        seen.push(`second:${String(message.payload)}`);
+      },
+    });
+    await queue.publish('second', 1);
+    await waitFor(() => seen.includes('second:1'));
+    await queue.publish('first', 1);
+    await waitFor(() => seen.includes('first:1'));
+  });
+
+  it('reads an entry the doorbell missed on the recovery interval', async () => {
+    const url = process.env.REDIS_URL ?? '';
+    const prefix = newPrefix();
+    const queue = new RedisQueue({
+      redis: url,
+      keyPrefix: prefix,
+      blockMs: 200,
+      visibilityMs: 1000,
+      stopTimeoutMs: 1000,
+    });
+    queues.push(queue);
+    await queue.start();
+    const seen: string[] = [];
+    await subscribe(queue, 'jobs', {
+      consumerGroup: 'workers',
+      handler: async (message) => {
+        seen.push(String(message.payload));
+      },
+    });
+    const admin = probe();
+    const key = `${prefix}jobs`;
+    // Delete the stream and its group under the queue, then add an entry with an id below the doorbell's last id.
+    await queue.publish('jobs', 'first');
+    await waitFor(() => seen.includes('first'));
+    await admin.del(key);
+    await admin.xgroup('CREATE', key, 'workers', '0', 'MKSTREAM');
+    await admin.xadd(key, '1-1', 'payload', JSON.stringify('missed'));
+    await waitFor(() => seen.includes('missed'));
+  });
+
   it('acks void and drop, leaves retry pending, and skips XACK once unsubscribe and stop stop waiting', async () => {
     const url = process.env.REDIS_URL ?? '';
     const probe = new Redis(url);
@@ -1256,6 +1454,17 @@ async function redisNow(client: Redis): Promise<number> {
   return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
 }
 
+/** One topic's promote reply. */
+async function promoteOne(
+  admin: Redis,
+  delayed: string,
+  stream: string,
+  limits: { maxLen: number; mark: number; max: number },
+): Promise<number | Error | undefined> {
+  const [reply] = await promoteDue(admin, [{ delayed, stream }], limits);
+  return reply;
+}
+
 describe.each(recoveryTargets)(
   'RedisQueue delay scripts on %s',
   (_name, url) => {
@@ -1282,24 +1491,63 @@ describe.each(recoveryTargets)(
           );
           await pipe.exec();
           const limits = { maxLen: 10_000, mark: 9000, max: 1000 };
-          expect(await promoteDue(admin, delayed, stream, limits)).toBe(1000);
+          expect(await promoteOne(admin, delayed, stream, limits)).toBe(1000);
           expect(await admin.xlen(stream)).toBe(1000);
           expect(await admin.zcard(delayed)).toBe(501);
           // Room for 5 below the mark moves 5.
           expect(
-            await promoteDue(admin, delayed, stream, { ...limits, mark: 1005 }),
+            await promoteOne(admin, delayed, stream, { ...limits, mark: 1005 }),
           ).toBe(5);
           // At the mark, a run moves nothing.
           expect(
-            await promoteDue(admin, delayed, stream, { ...limits, mark: 1005 }),
+            await promoteOne(admin, delayed, stream, { ...limits, mark: 1005 }),
           ).toBe(-1);
           expect(await admin.xlen(stream)).toBe(1005);
-          expect(await promoteDue(admin, delayed, stream, limits)).toBe(495);
+          expect(await promoteOne(admin, delayed, stream, limits)).toBe(495);
           // The entry not yet due stays.
-          expect(await promoteDue(admin, delayed, stream, limits)).toBe(0);
+          expect(await promoteOne(admin, delayed, stream, limits)).toBe(0);
           expect(await admin.zcard(delayed)).toBe(1);
         } finally {
           await admin.del(stream, delayed);
+          await admin.quit();
+        }
+      },
+    );
+
+    it.skipIf(!url)(
+      'one promote run serves every topic, and a key of the wrong type fails only its own',
+      async () => {
+        const admin = new Redis(url ?? '');
+        const prefix = newPrefix();
+        const delayedPrefix = newDelayedPrefix();
+        const keys = ['a', 'b', 'c'].map((topic) => ({
+          delayed: `${delayedPrefix}${topic}`,
+          stream: `${prefix}${topic}`,
+        }));
+        try {
+          const now = await redisNow(admin);
+          for (const { delayed } of keys) {
+            await admin.zadd(
+              delayed,
+              now - 1,
+              delayedMember('{}', false).member,
+            );
+          }
+          // b's stream key holds a string, so XLEN fails for b alone.
+          await admin.set(keys[1]?.stream ?? '', 'not a stream');
+          const replies = await promoteDue(admin, keys, {
+            maxLen: 10_000,
+            mark: 9000,
+            max: 1000,
+          });
+          expect(replies[0]).toBe(1);
+          expect(replies[1]).toBeInstanceOf(Error);
+          expect(String(replies[1])).toContain('WRONGTYPE');
+          expect(replies[2]).toBe(1);
+          expect(await admin.xlen(keys[2]?.stream ?? '')).toBe(1);
+          expect(await admin.zcard(keys[1]?.delayed ?? '')).toBe(1);
+        } finally {
+          await admin.del(...keys.flatMap((key) => [key.delayed, key.stream]));
           await admin.quit();
         }
       },
@@ -1330,7 +1578,7 @@ describe.each(recoveryTargets)(
             delayedMember('{}', false, 'team:é').member,
           );
           const limits = { maxLen: 10_000, mark: 9000, max: 1000 };
-          expect(await promoteDue(admin, delayed, stream, limits)).toBe(3);
+          expect(await promoteOne(admin, delayed, stream, limits)).toBe(3);
           const fields = (await admin.xrange(stream, '-', '+')).map(
             ([, entry]) => entry,
           );

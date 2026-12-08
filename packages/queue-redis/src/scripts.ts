@@ -211,62 +211,89 @@ export async function addDelayed(
 }
 
 /**
- * Moves due members of the delayed set `KEYS[1]` into the stream `KEYS[2]`, oldest due first, and replies how many it moved.
- * It moves at most `ARGV[3]`, and never past the back-pressure mark `ARGV[2]`. It replies -1 and moves nothing while the stream is at the mark.
+ * For each pair of keys, a delayed set then its stream, moves the set's due members into the stream, oldest due first.
+ * It replies one item per pair, in order: how many it moved, -1 when the stream was at its back-pressure mark, or the error a key raised.
+ * It moves at most `ARGV[3]` per pair, and never past the back-pressure mark `ARGV[2]`. It moves nothing into a stream at the mark.
  * Due is measured on the Redis clock. Each `XADD` trims with `MAXLEN ~ ARGV[1]`, as `publish()` does.
  * A member that names a group gets a `group` field, which every other group acks without handling.
  */
-// Atomic, so two subscriptions promoting at once move each member once.
+// Atomic, so two processes promoting at once move each member once.
+// A key of the wrong type fails only its own pair, so one bad topic does not hold back the others.
 export const promoteDueScript = `${redisNow}
-local room = tonumber(ARGV[2]) - redis.call('XLEN', KEYS[2])
-if room <= 0 then
-  return -1
-end
-local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now, 'LIMIT', 0, math.min(room, tonumber(ARGV[3])))
-for _, member in ipairs(due) do
-  local first = string.find(member, ':', 1, true)
-  local second = string.find(member, ':', first + 1, true)
-  local third = string.find(member, ':', second + 1, true)
-  local length = tonumber(string.sub(member, second + 1, third - 1))
-  local fields = {'payload', string.sub(member, third + length + 2)}
-  if string.sub(member, first + 1, second - 1) == '1' then
-    table.insert(fields, 'sensitive')
-    table.insert(fields, '1')
+local function promote(delayed, stream)
+  local length = redis.pcall('XLEN', stream)
+  if type(length) == 'table' then
+    return length.err
   end
-  if length > 0 then
-    table.insert(fields, 'group')
-    table.insert(fields, string.sub(member, third + 1, third + length))
+  local room = tonumber(ARGV[2]) - length
+  if room <= 0 then
+    return -1
   end
-  redis.call('XADD', KEYS[2], 'MAXLEN', '~', ARGV[1], '*', unpack(fields))
-  redis.call('ZREM', KEYS[1], member)
+  local due = redis.pcall('ZRANGEBYSCORE', delayed, '-inf', now, 'LIMIT', 0, math.min(room, tonumber(ARGV[3])))
+  if due.err then
+    return due.err
+  end
+  for _, member in ipairs(due) do
+    local first = string.find(member, ':', 1, true)
+    local second = string.find(member, ':', first + 1, true)
+    local third = string.find(member, ':', second + 1, true)
+    local named = tonumber(string.sub(member, second + 1, third - 1))
+    local fields = {'payload', string.sub(member, third + named + 2)}
+    if string.sub(member, first + 1, second - 1) == '1' then
+      table.insert(fields, 'sensitive')
+      table.insert(fields, '1')
+    end
+    if named > 0 then
+      table.insert(fields, 'group')
+      table.insert(fields, string.sub(member, third + 1, third + named))
+    end
+    redis.call('XADD', stream, 'MAXLEN', '~', ARGV[1], '*', unpack(fields))
+    redis.call('ZREM', delayed, member)
+  end
+  return #due
 end
-return #due
+local replies = {}
+for i = 1, #KEYS, 2 do
+  replies[#replies + 1] = promote(KEYS[i], KEYS[i + 1])
+end
+return replies
 `;
 
-/** Resolves how many entries moved, or -1 when the stream was at its back-pressure mark. */
+/** One topic's keys for {@link promoteDue}. */
+export interface PromoteKeys {
+  readonly delayed: string;
+  readonly stream: string;
+}
+
+/**
+ * Promotes every topic in one script. Resolves one item per topic, in order: how many entries moved,
+ * -1 when the stream was at its back-pressure mark, or an error for that topic's keys.
+ */
 export async function promoteDue(
   commands: Redis,
-  delayedKey: string,
-  streamKey: string,
+  topics: readonly PromoteKeys[],
   limits: {
     readonly maxLen: number;
     readonly mark: number;
     readonly max: number;
   },
-): Promise<number> {
-  const reply = await commands.eval(
+): Promise<Array<number | Error>> {
+  const reply: unknown = await commands.eval(
     promoteDueScript,
-    2,
-    delayedKey,
-    streamKey,
+    topics.length * 2,
+    ...topics.flatMap((topic) => [topic.delayed, topic.stream]),
     limits.maxLen,
     limits.mark,
     limits.max,
   );
-  if (typeof reply !== 'number') {
+  if (!Array.isArray(reply) || reply.length !== topics.length) {
     throw new Error('queue: the promote script replied unexpectedly');
   }
-  return reply;
+  return reply.map((item: unknown) => {
+    if (typeof item === 'number') return item;
+    if (typeof item === 'string') return new Error(item);
+    throw new Error('queue: the promote script replied unexpectedly');
+  });
 }
 
 /**

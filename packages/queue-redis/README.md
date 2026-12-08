@@ -32,22 +32,37 @@ Delivery is at least once. A message can reach a handler more than once, so make
 - After `visibilityMs`, `XAUTOCLAIM` in any consumer of the group claims a pending entry and delivers it again. A redelivery can arrive after newer entries.
 - Every entry of a read batch is in the heartbeat from the moment the batch arrives until it settles. The heartbeat `XCLAIM`s those entries every `visibilityMs / 3`, so no consumer reclaims an entry that is running or waiting for a slot. The heartbeat is `XCLAIM` with the ids and then `JUSTID`. `JUSTID` does not increment the delivery count. Keep it. An empty snapshot does not call `XCLAIM`. `'retry'` removes the id from the heartbeat, so the entry goes idle and can be reclaimed.
 - `XAUTOCLAIM` runs every `visibilityMs / 2`. A run is skipped while the previous one is still running. A run resumes at the cursor the last one left, and claims again while a full batch comes back, so a backlog of idle entries drains in one run instead of one batch per run. It ends on a short batch or when the scan wraps to the start.
-- `concurrency` sets how many handlers of a subscription run at once. The default is 1. The read loop and `XAUTOCLAIM` share that many slots. A read or a claim asks only for free slots, up to `batch`, and holds none while it blocks. `stop()` and `unsubscribe()` wait for every running handler.
+- `concurrency` sets how many handlers of a subscription run at once. The default is 1. Reads and `XAUTOCLAIM` share that many slots. A read or a claim asks only for free slots, up to `batch`. `stop()` and `unsubscribe()` wait for every running handler.
 - A handler that finishes while `stop()` or `unsubscribe()` waits is acked. Once they stop waiting, a handler that returns does not `XACK`. Its entry stays pending for another consumer.
 - A consumer is never deleted while it owns a pending entry. Deleting it would drop those entries from the group, and no consumer could reclaim them.
-- When a group is deleted under a subscription, the read loop and `XAUTOCLAIM` recreate it. A failed recreate is logged, and the read loop backs off.
+- When a group is deleted under a subscription, a read and `XAUTOCLAIM` recreate it. A failed recreate is logged, and the subscription's reads back off.
 - A pending entry deleted from the stream, by trim or `XDEL`, is acked. Redis 7 drops it in `XAUTOCLAIM`. Redis 6.2 returns it as `nil` and keeps it pending, so the queue acks the consumer's pending entries that are gone from the stream.
+
+### Reads
+
+A queue reads every subscription over two connections, however many subscriptions it has.
+
+- One blocking connection, the doorbell, runs `XREAD BLOCK blockMs` on every subscribed stream. It opens on the first `subscribe()` and closes when the last subscription ends.
+- When a stream gains entries, the doorbell moves to the stream's newest entry with `XREVRANGE`, then wakes every subscription on that topic. A burst rings once.
+- A woken subscription reads with `XREADGROUP` without `BLOCK` on the commands connection. It reads again while a read comes back full, at once or when a slot frees.
+- A delivery takes one more round trip than a blocking group read: the doorbell's reply, then the group read. With several processes in one group, each process reads on each ring, and the reads that lose the race return nothing.
+- `subscribe()` reads once, for entries already waiting. A topic subscribed during a doorbell read joins the next read, within `blockMs`, and the entries added in that gap ring at once.
+- Every `visibilityMs / 2`, each subscription also reads without a ring. That catches an entry the doorbell missed, such as one in a stream deleted and created again with ids below the last one the doorbell saw.
+- Groups, consumers, the heartbeat, `XAUTOCLAIM`, `maxDeliveries`, and quarantine stay per subscription.
+- ioredis applies `commandTimeout` to blocking reads, so the doorbell connection drops it. Every other command, group reads included, keeps it.
+
+While idle, a queue sends one `XREAD` every `blockMs`, one promote script every `promoteMs`, and, per subscription, one `XAUTOCLAIM` and one `XREADGROUP` every `visibilityMs / 2`.
 
 ### Delayed entries
 
 `publish(topic, payload, { delayMs })` adds the entry to the sorted set `<delayedPrefix><topic>`, scored with its due time on the Redis clock, and resolves the member's id. It does not `XADD`. A script reads Redis `TIME`, so a publisher whose clock is ahead cannot make an entry due early. Omitted or 0 publishes now.
 
 - A member is a random id, the `sensitive` flag, the group of a retry, and the encoded payload, so two identical payloads stay two entries.
-- Every subscription runs one script every `promoteMs` that moves due members into the stream with `XADD … MAXLEN ~`, oldest first, at most 1,000 a run. Due is measured on the Redis clock. A due entry reaches a free slot within `promoteMs` plus `blockMs`.
-- The script is atomic, so two subscriptions promoting the same topic move each member once.
-- A run never fills the stream past 90% of `maxLen`, and skips while the stream is at that mark, so `MAXLEN ~` does not trim the entries it moves. `XLEN` counts acknowledged entries until the age trim removes them. Size `maxLen` and `retentionMs` so a busy stream stays under the mark, or delayed entries wait. A subscription logs an error after promote runs have found the stream at its mark for one minute, and again every minute it stays there.
+- While it has a subscription, a queue runs one script every `promoteMs` for all its subscribed topics. For each topic it moves due members into the stream with `XADD … MAXLEN ~`, oldest first, at most 1,000 a run. Due is measured on the Redis clock. A due entry reaches a free slot within `promoteMs` plus a round trip.
+- The script is atomic, so two processes promoting the same topic move each member once. A key of the wrong type fails only its own topic, and that failure is logged.
+- A run never fills the stream past 90% of `maxLen`, and skips while the stream is at that mark, so `MAXLEN ~` does not trim the entries it moves. `XLEN` counts acknowledged entries until the age trim removes them. Size `maxLen` and `retentionMs` so a busy stream stays under the mark, or delayed entries wait. The queue logs an error after promote runs have found the stream at its mark for one minute, and again every minute it stays there.
 - With `trim: false`, or on a topic no running instance publishes to, nothing removes acknowledged entries, so a stream at its mark stays there. Run `maintain({ retentionMs })` on such a topic.
-- Only a subscription promotes. A delayed entry on a topic with no running subscriber waits in its set. It survives every restart, because it lives in Redis.
+- Only a queue that subscribes to a topic promotes it. A delayed entry on a topic with no running subscriber waits in its set. It survives every restart, because it lives in Redis.
 
 ### Retry results
 
@@ -72,14 +87,14 @@ There is no dead-letter stream. An optional `quarantine` sink parks a failed enc
 
 `state` is `ready` from `start()` until `stop()`, even while Redis is down. It says whether the adapter accepts calls, not whether Redis answers. Use it to gate traffic during startup and shutdown, not as a Redis health check.
 
-`subscribe()` creates the group with `MKSTREAM` if it is missing, then opens a blocking connection for that subscription. Each subscription has its own blocking connection, heartbeat, and `XAUTOCLAIM`. A second `subscribe()` to the same topic and group rejects until the first is unsubscribed. A `subscribe()` whose group create finishes after `stop()` began rejects with `Stopped` and opens no connection.
+`subscribe()` creates the group with `MKSTREAM` if it is missing, reads the stream's newest id when the topic is new to the queue, and opens the doorbell connection if it is the first subscription. Each subscription has its own heartbeat and `XAUTOCLAIM`. A second `subscribe()` to the same topic and group rejects until the first is unsubscribed. A `subscribe()` whose group create finishes after `stop()` began rejects with `Stopped` and opens no connection.
 
-`unsubscribe()` ends one subscription the way `stop()` ends them all. It stops the read and disconnects the blocking connection. It waits up to `stopTimeoutMs` for the subscription's handlers, including those `XAUTOCLAIM` dispatched, and acks those that finish. Then it removes the consumer when nothing is in flight. A `stop()` and a new `subscribe()` can run while it waits. `unsubscribe()` removes only its own subscription.
+`unsubscribe()` ends one subscription the way `stop()` ends them all. It stops the subscription's reads, and disconnects the doorbell connection when no subscription is left. It waits up to `stopTimeoutMs` for the subscription's handlers, including those `XAUTOCLAIM` dispatched, and acks those that finish. Then it removes the consumer when nothing is in flight. A `stop()` and a new `subscribe()` can run while it waits. `unsubscribe()` removes only its own subscription.
 
 `stop()` does these steps within `stopTimeoutMs` in all, and always resolves:
 
 1. It rejects a pending `start()` with `Stopped`. New calls reject with `Stopped`.
-2. It clears every timer this package sets, stops every read, and disconnects each blocking connection.
+2. It clears every timer this package sets, stops every read, and disconnects the doorbell connection.
 3. It waits for in-flight handlers, including those `XAUTOCLAIM` dispatched, and acks those that finish.
 4. It removes each consumer that has nothing in flight.
 5. A command still pending rejects with `StoppedBeforeReply`.
@@ -119,19 +134,20 @@ Import `LifecycleError` from this package, or match on `error.code`. Matching on
 
 ### Logs
 
-Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, and appears only on a connection error or a failed Redis command. `topic` and `group` name the subscription. `id` is the stream entry id. `code` is the `LifecycleError` code.
+Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, the doorbell, and appears only on a connection error or a failed Redis command. `topic` and `group` name the subscription. `id` is the stream entry id. `code` is the `LifecycleError` code.
 
 | Event | Level | Fields |
 | --- | --- | --- |
-| A connection error | `error` | `adapter`, `connection`, and `topic`, `group` on a blocking connection |
-| A connection that ended after `start()` | `error` | `adapter`, `connection`, and `topic`, `group` on a blocking connection |
+| A connection error | `error` | `adapter`, `connection` |
+| A connection that ended after `start()` | `error` | `adapter`, `connection` |
 | `QUIT` fails during `stop()` | `error` | `adapter`, `connection` |
 | The stop cleanup threw | `error` | `adapter` |
 | A failed `XREADGROUP`, `XCLAIM`, `XAUTOCLAIM`, `XPENDING`, group recreate, or consumer removal | `error` | `adapter`, `connection`, `topic`, `group` |
 | A failed `XACK` | `error` | `adapter`, `connection`, `topic`, `group`, `id` |
 | A failed retry script | `error` | `adapter`, `connection`, `topic`, `group`, `id` |
-| A failed promote script | `error` | `adapter`, `connection`, `topic`, `group` |
-| Delayed entries held at the back-pressure mark for a minute, then every minute | `error` | `adapter`, `connection`, `topic`, `group`, `heldMs` |
+| A failed doorbell `XREAD` or `XREVRANGE` | `error` | `adapter`, `connection` |
+| A failed promote script | `error` | `adapter`, `connection`, and `topic` when one topic's keys failed |
+| Delayed entries held at the back-pressure mark for a minute, then every minute | `error` | `adapter`, `connection`, `topic`, `heldMs` |
 | A failed age trim, after a publish or on the minute | `error` | `adapter`, `connection`, `topic` |
 | A background command that `stop()` cut short | `warn` | the failed command's fields, plus `code` |
 | `stop()` or `unsubscribe()` kept a consumer | `warn` | `adapter`, `connection`, `topic`, `group`, `consumer`, `reason` |
@@ -150,7 +166,7 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 - During `start()`, ioredis retries, and each failed attempt is logged. Connection errors do not reject `start()`, so an app that boots before Redis waits for it. Set `startTimeoutMs` to fail instead.
 - If `retryStrategy` gives up after `start()`, the connection ends and is logged at `error`. `state` stays `ready` and commands fail until `stop()` and `start()`. The default `retryStrategy` never gives up.
 - During an outage, ioredis holds commands such as `XADD` and the group create in its offline queue. They wait for Redis. On `stop()`, a command queued that way rejects with `StoppedBeforeReply`.
-- A read on a blocking connection that is reconnecting never settles in ioredis. `unsubscribe()` and `stop()` end it themselves.
+- When a connection closes, ioredis sends the doorbell's read again once it reconnects, so the doorbell resumes without a restart. A test proves it for a dropped connection and for an outage that refuses connections and then recovers. Until the reconnect, the read does not settle, so `stop()`, and `unsubscribe()` of the last subscription, end it themselves. On a connection that stops answering without closing, the read waits until the socket fails. The read each subscription runs every `visibilityMs / 2` goes on the commands connection, so entries still arrive while that connection answers.
 - `unsubscribe()` stops waiting after `stopTimeoutMs`. When it stops waiting for handlers, it logs at `warn` with reason `timeout` and leaves the consumer for `maintain()`. When it stops waiting for Redis to remove the consumer, it logs an `error`, and `maintain()` removes the consumer later. If Redis runs the late removal, the script still keeps a consumer that owns entries.
 - When the commands connection is not ready, `stop()` and `unsubscribe()` skip removing the consumer and log at `warn` with reason `not_ready`, and `stop()` skips `QUIT` and disconnects. `maintain()` removes a consumer left that way.
 - When Redis is unreachable, the process can stay alive for the ioredis `disconnectTimeout` after `stop()` resolves. That is 2 seconds by default. Set `disconnectTimeout` in the `redis` options to shorten it.
@@ -159,15 +175,15 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 
 | Option | Default | Why |
 | --- | --- | --- |
-| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Every connection uses it. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
+| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Every connection uses it, but the doorbell connection drops `commandTimeout`. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
 | `stopTimeoutMs` | `10000` | How long `stop()` and `unsubscribe()` wait for handlers, consumer removal, and `QUIT`. A handler still running is no longer waited for. It keeps running until the process exits, and its entry is not acked, so another consumer delivers it again after `visibilityMs`. So a stop shorter than `visibilityMs` is safe. |
 | `startTimeoutMs` | unset | Unset, `start()` waits for Redis. Set it under an orchestrator, so `start()` rejects with `StartTimeout` and the process restarts. |
 | `keyPrefix` | `'hexok:queue:'` | Each topic is the stream `<keyPrefix><topic>`. `maintain()` scans this prefix. |
 | `delayedPrefix` | `'hexok:queue-delayed:'` | Each topic's delayed entries are the sorted set `<delayedPrefix><topic>`. The default is outside `keyPrefix`, and `maintain()` skips these keys when a custom `keyPrefix` covers them. |
-| `promoteMs` | `1000` | How often each subscription moves due delayed entries into its stream. |
+| `promoteMs` | `1000` | How often the queue moves due delayed entries of every subscribed topic into their streams, in one script. |
 | `visibilityMs` | `30000` | How long an entry stays with a consumer that stopped heartbeating. After it, `XAUTOCLAIM` delivers it again. |
 | `batch` | `10` | The most entries one `XREADGROUP` or `XAUTOCLAIM` asks for. A call asks for fewer when fewer slots are free. |
-| `blockMs` | `1000` | How long one `XREADGROUP` blocks before it reads again. |
+| `blockMs` | `1000` | How long one doorbell `XREAD` blocks before it reads again. A topic subscribed during a read joins the next one. |
 | `maxLen` | `10000` | The approximate `MAXLEN ~` cap per stream, applied on `XADD`. It keeps memory bounded. |
 | `retentionMs` | `86400000` | Entries older than this are trimmed with `XTRIM MINID ~`, after each publish and every minute, on the topics this instance published to. One day by default. `maintain()` does not use it. |
 | `trim` | `'published'` | `'published'` age-trims only topics this instance published to. `false` never age-trims, and `MAXLEN ~` on `XADD` still applies. |
@@ -185,7 +201,7 @@ Unset, `start()` waits for Redis, which suits compose-style boot. Set it under a
 This is the least-privilege user for this adapter. Replace `CHANGE_ME`.
 
 ```text
-ACL SETUSER hexok-queue on >CHANGE_ME resetchannels ~hexok:queue:* ~hexok:queue-delayed:* -@all +xadd +xtrim +zadd +xgroup|create +xgroup|delconsumer +xgroup|destroy +xreadgroup +xack +xpending +xclaim +xautoclaim +xinfo|stream +xinfo|groups +xinfo|consumers +xrange +xlen +zrangebyscore +zrem +exists +eval +scan +time +del +info +client|setinfo
+ACL SETUSER hexok-queue on >CHANGE_ME resetchannels ~hexok:queue:* ~hexok:queue-delayed:* -@all +xadd +xtrim +zadd +xgroup|create +xgroup|delconsumer +xgroup|destroy +xread +xrevrange +xreadgroup +xack +xpending +xclaim +xautoclaim +xinfo|stream +xinfo|groups +xinfo|consumers +xrange +xlen +zrangebyscore +zrem +exists +eval +scan +time +del +info +client|setinfo
 ```
 
 The key patterns follow `keyPrefix` and `delayedPrefix`. Scripts run with this user's rights, so the commands they send are listed too.
@@ -193,9 +209,10 @@ The key patterns follow `keyPrefix` and `delayedPrefix`. Scripts run with this u
 | Used by | Rules |
 | --- | --- |
 | `publish()` | `+xadd`, `+eval +time +zadd` with `delayMs`, and `+xtrim` unless `trim` is `false` |
-| The promote script, in every subscription | `+eval +xlen +time +zrangebyscore +xadd +zrem` |
+| The promote script, while any subscription runs | `+eval +xlen +time +zrangebyscore +xadd +zrem` |
 | The retry script, for a `{ retryInMs }` result | `+eval +xack +time +zadd` |
-| `subscribe()`, reads, and acks | `+xgroup\|create +xreadgroup +xack +xpending +xclaim +xautoclaim` |
+| `subscribe()`, reads, and acks | `+xgroup\|create +xrevrange +xreadgroup +xack +xpending +xclaim +xautoclaim` |
+| The doorbell | `+xread +xrevrange` |
 | Consumer removal script, in `stop()`, `unsubscribe()`, and `maintain()` | `+eval +exists +xinfo\|groups +xinfo\|consumers +xpending +xgroup\|delconsumer` |
 | The script that acks entries gone from the stream, on Redis 6.2 | `+eval +xpending +xrange +xack` |
 | `maintain()` | `+scan +xinfo\|stream +xinfo\|groups +xinfo\|consumers`, and `+xtrim` with `retentionMs` |

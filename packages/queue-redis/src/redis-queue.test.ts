@@ -37,8 +37,12 @@ class FakeRedis extends EventEmitter {
   offline = false;
   status = FakeRedis.initialStatus;
 
-  constructor(..._args: unknown[]) {
+  /** What `openRedis` passed to the constructor. */
+  readonly args: unknown[];
+
+  constructor(...args: unknown[]) {
     super();
+    this.args = args;
     FakeRedis.instances.push(this);
   }
 
@@ -116,12 +120,77 @@ class FakeRedis extends EventEmitter {
     return Promise.resolve('OK');
   }
 
+  /** The doorbell's blocking read. It settles when a test rings or fails it. */
+  xread(...args: unknown[]): Promise<unknown> {
+    this.calls.push(['xread', ...args]);
+    if (this.offline) return new Promise(() => {});
+    const rung = this.rung;
+    if (rung !== undefined) {
+      this.rung = undefined;
+      return Promise.resolve(rung);
+    }
+    return new Promise((resolve, reject) => {
+      this.pending = {
+        resolve: (value) => {
+          this.pending = undefined;
+          resolve(value);
+        },
+        reject: (error) => {
+          this.pending = undefined;
+          reject(error);
+        },
+      };
+    });
+  }
+
+  /** Rows a ring left while no doorbell read was waiting. The next read takes them. */
+  rung: unknown;
+
+  /** Settles the doorbell read with `rows`, or leaves them for the next read. */
+  ring(rows: unknown): void {
+    if (this.pending) this.pending.resolve(rows);
+    else this.rung = rows;
+  }
+
+  /** Every entry added to each stream, by key. Each group reads them in order, as Redis does. */
+  readonly streams = new Map<string, unknown[]>();
+
+  /** How many entries of a stream each group has read, by `key\0group`. */
+  readonly #readBy = new Map<string, number>();
+
+  /** The entries of `key` that `group` has not read. */
+  unreadBy(key: string, group: string): unknown[] {
+    const read = this.#readBy.get(`${key}\0${group}`) ?? 0;
+    return (this.streams.get(key) ?? []).slice(read);
+  }
+
+  /** Errors the next non-blocking reads reject with, in order. */
+  readonly failReads: Error[] = [];
+
+  /** A non-blocking group read: up to `COUNT` entries the group has not read, or null. */
   xreadgroup(...args: unknown[]): Promise<unknown> {
     this.calls.push(['xreadgroup', ...args]);
-    if (this.offline) return new Promise(() => {});
-    return new Promise((resolve, reject) => {
-      this.pending = { resolve, reject };
-    });
+    if (this.#stuck()) return new Promise(() => {});
+    const failure = this.failReads.shift();
+    if (failure) return Promise.reject(failure);
+    const group = String(args[1]);
+    const count = Number(args[args.indexOf('COUNT') + 1]);
+    const key = String(args[args.indexOf('STREAMS') + 1]);
+    const entries = this.unreadBy(key, group).slice(0, count);
+    if (entries.length === 0) return Promise.resolve(null);
+    const read = this.#readBy.get(`${key}\0${group}`) ?? 0;
+    this.#readBy.set(`${key}\0${group}`, read + entries.length);
+    return Promise.resolve([[key, entries]]);
+  }
+
+  /** The newest id per stream key, for `XREVRANGE + - COUNT 1`. */
+  readonly tails = new Map<string, string>();
+
+  xrevrange(...args: unknown[]): Promise<unknown[]> {
+    this.calls.push(['xrevrange', ...args]);
+    if (this.#stuck()) return new Promise(() => {});
+    const tail = this.tails.get(String(args[0]));
+    return Promise.resolve(tail === undefined ? [] : [[tail, []]]);
   }
 
   /** XPENDING replies by consumer name. A consumer not listed owns nothing. */
@@ -178,7 +247,13 @@ class FakeRedis extends EventEmitter {
       error.name = 'ReplyError';
       throw error;
     }
-    if (script === promoteDueScript) return this.promoteReply;
+    if (script === promoteDueScript) {
+      // One reply per topic: `numkeys` counts a delayed set and a stream for each.
+      return Array.from({ length: Number(args[0]) / 2 }, (_, i) => {
+        const reply = this.promoteReplies.get(String(args[2 + i * 2]));
+        return reply ?? this.promoteReply;
+      });
+    }
     if (script === retryLaterScript) return this.retryReply;
     const path = args.slice(1, 4).map(String);
     for (let depth = 1; depth <= 3; depth += 1) {
@@ -211,8 +286,11 @@ class FakeRedis extends EventEmitter {
   /** What the retry script replies: 1 acked and added the replacement, 0 the entry was no longer pending. */
   retryReply: unknown = 1;
 
-  /** What the promote script replies: how many entries moved, or -1 at the back-pressure mark. Nothing is due by default. */
+  /** What the promote script replies for each topic: how many entries moved, or -1 at the back-pressure mark. Nothing is due by default. */
   promoteReply = 0;
+
+  /** A promote reply for one topic, by stream key, such as a Redis error string. */
+  readonly promoteReplies = new Map<string, number | string>();
 
   failAddDelayed = false;
 
@@ -326,6 +404,45 @@ const { RedisLifecycle } = await import('@hexok/ioredis-lifecycle');
 
 const { RedisQueue } = await import('./redis-queue.js');
 const { LifecycleError } = await import('./index.js');
+
+/** The commands client opened just before `doorbell`, by the same queue's `start()`. */
+function commandsOf(doorbell: FakeRedis): FakeRedis {
+  const commands =
+    FakeRedis.instances[FakeRedis.instances.indexOf(doorbell) - 1];
+  if (!commands?.calls.some((call) => call[0] === 'xgroup')) {
+    throw new Error('missing commands client');
+  }
+  return commands;
+}
+
+/** Adds entries to the streams, as another process's `XADD` would, without ringing the doorbell. */
+function add(doorbell: FakeRedis, rows: Array<[string, unknown[]]>): void {
+  const commands = commandsOf(doorbell);
+  for (const [key, entries] of rows) {
+    commands.streams.set(key, [
+      ...(commands.streams.get(key) ?? []),
+      ...entries,
+    ]);
+    const last = entries.at(-1);
+    if (Array.isArray(last)) {
+      commands.tails.set(key, String(last[0]));
+      doorbell.tails.set(key, String(last[0]));
+    }
+  }
+}
+
+/**
+ * Delivers `rows` the way Redis would: the entries join their streams for every group to read, and the doorbell rings.
+ * `XREAD COUNT 1` replies with the first new entry of each stream.
+ */
+function deliver(
+  doorbell: FakeRedis | undefined,
+  rows: Array<[string, unknown[]]>,
+): void {
+  if (!doorbell) throw new Error('missing doorbell client');
+  add(doorbell, rows);
+  doorbell.ring(rows.map(([key, entries]) => [key, entries.slice(0, 1)]));
+}
 
 function subscribe<T>(
   queue: {
@@ -545,7 +662,7 @@ describe('RedisQueue commands', () => {
       consumerGroup: 'billing',
       handler: async () => 'drop',
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       [
         'hexok:queue:jobs',
         [
@@ -586,7 +703,7 @@ describe('RedisQueue commands', () => {
       handler: async () => 'drop',
     });
     const started = FakeRedis.instances.length;
-    FakeRedis.instances[started - 1]?.pending?.resolve([
+    deliver(FakeRedis.instances[started - 1], [
       ['hexok:queue:jobs', [['8-1', ['payload', '{"n":1}']]]],
     ]);
     await vi.waitFor(() => {
@@ -711,7 +828,7 @@ describe('RedisQueue commands', () => {
     await queue.stop();
   });
 
-  it('logs blocking connection errors with the topic', async () => {
+  it('logs doorbell connection errors without a topic, since every topic shares it', async () => {
     const logs = recordingLogger();
     const queue = new RedisQueue({
       redis: 'redis://127.0.0.1:6379',
@@ -722,21 +839,12 @@ describe('RedisQueue commands', () => {
       consumerGroup: 'billing',
       handler: async () => 'ack',
     });
-    const blocking = FakeRedis.instances[1];
-    if (!blocking) throw new Error('missing blocking client');
+    const doorbell = FakeRedis.instances[1];
+    if (!doorbell) throw new Error('missing doorbell client');
     const reset = new Error('read ECONNRESET');
-    blocking.emit('error', reset);
+    doorbell.emit('error', reset);
     expect(logs.calls).toEqual([
-      [
-        'error',
-        reset,
-        {
-          adapter: 'queue',
-          connection: 'blocking',
-          topic: 'jobs',
-          group: 'billing',
-        },
-      ],
+      ['error', reset, { adapter: 'queue', connection: 'blocking' }],
     ]);
     await queue.stop();
   });
@@ -760,7 +868,7 @@ describe('RedisQueue commands', () => {
       consumerGroup: 'sms',
       handler: async () => 'ack',
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       [
         'hexok:queue:codes',
         [['5-1', ['payload', 'code=SECRET-4821', 'sensitive', '1']]],
@@ -808,7 +916,7 @@ describe('RedisQueue commands', () => {
       consumerGroup: 'sms',
       handler: async () => 'ack',
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:codes', [['5-2', ['payload', 'code=SECRET-4821']]]],
     ]);
     await vi.waitFor(() => {
@@ -857,7 +965,7 @@ describe('RedisQueue commands', () => {
 
     const blocking = FakeRedis.instances[1];
     if (!blocking) throw new Error('missing blocking client');
-    blocking.pending?.resolve([
+    deliver(blocking, [
       ['hexok:queue:jobs', [['9-1', ['payload', '{"n":1}']]]],
     ]);
     await vi.waitFor(() => {
@@ -905,9 +1013,7 @@ describe('RedisQueue commands', () => {
         }),
     });
     const blocking = FakeRedis.instances[1];
-    blocking?.pending?.resolve([
-      ['hexok:queue:jobs', [['4-1', ['payload', '{}']]]],
-    ]);
+    deliver(blocking, [['hexok:queue:jobs', [['4-1', ['payload', '{}']]]]]);
     await vi.advanceTimersByTimeAsync(0);
     const unsubscribing = queue.unsubscribe('jobs', {
       consumerGroup: 'billing',
@@ -937,9 +1043,7 @@ describe('RedisQueue commands', () => {
     });
     const started = FakeRedis.instances.length;
     const blocking2 = FakeRedis.instances[started - 1];
-    blocking2?.pending?.resolve([
-      ['hexok:queue:jobs', [['4-2', ['payload', '{}']]]],
-    ]);
+    deliver(blocking2, [['hexok:queue:jobs', [['4-2', ['payload', '{}']]]]]);
     await vi.advanceTimersByTimeAsync(0);
     const stopping = queue2.stop();
     await vi.advanceTimersByTimeAsync(100);
@@ -997,12 +1101,14 @@ describe('RedisQueue commands', () => {
         handler: async () => 'retry',
       });
     }
-    const consumers = FakeRedis.instances
-      .slice(1)
-      .flatMap((client) =>
-        client.calls.filter((call) => call[0] === 'xreadgroup'),
-      )
-      .map((call) => String(call[3]));
+    const consumers = [
+      ...new Set(
+        commands.calls
+          .filter((call) => call[0] === 'xreadgroup')
+          .map((call) => String(call[3])),
+      ),
+    ];
+    expect(consumers).toHaveLength(2);
     for (const consumer of consumers) {
       commands.pendingByConsumer.set(consumer, [['7-1', consumer, 1000, 1]]);
     }
@@ -1568,19 +1674,20 @@ describe('RedisQueue lifecycle', () => {
     expect(commands.calls).not.toContainEqual(['quit']);
   });
 
-  it('stop does not wait on a blocking read that never settles', async () => {
+  it('stop does not wait on a doorbell read that never settles', async () => {
     const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
     await queue.start();
     await subscribe(queue, 'jobs', {
       consumerGroup: 'billing',
       handler: async () => 'ack',
     });
-    const blocking = FakeRedis.instances[1];
-    if (!blocking) throw new Error('missing blocking client');
-    blocking.goOffline();
+    const doorbell = FakeRedis.instances[1];
+    if (!doorbell) throw new Error('missing doorbell client');
+    expect(doorbell.calls.at(-1)?.[0]).toBe('xread');
+    doorbell.goOffline();
     await expect(promptly(queue.stop())).resolves.toBe('settled');
-    expect(blocking.calls).toContainEqual(['disconnect']);
-    expect(blocking.calls).not.toContainEqual(['quit']);
+    expect(doorbell.calls).toContainEqual(['disconnect']);
+    expect(doorbell.calls).not.toContainEqual(['quit']);
   });
 
   it('stop closes the commands client when its commands never settle', async () => {
@@ -1626,7 +1733,7 @@ describe('RedisQueue lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('the read loop logs a failed group create and backs off', async () => {
+  it('a read logs a failed group create and backs off', async () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
@@ -1639,11 +1746,16 @@ describe('RedisQueue lifecycle', () => {
       handler: async () => 'ack',
     });
     const commands = FakeRedis.instances[0];
-    const blocking = FakeRedis.instances[1];
-    if (!commands || !blocking) throw new Error('missing clients');
+    const doorbell = FakeRedis.instances[1];
+    if (!commands || !doorbell) throw new Error('missing clients');
+    const reads = () =>
+      commands.calls.filter((call) => call[0] === 'xreadgroup');
+    // subscribe() reads once.
+    expect(reads()).toHaveLength(1);
     const wrongType = new Error('WRONGTYPE Operation against a key');
     commands.failCreate = wrongType;
-    blocking.pending?.reject(new Error('NOGROUP No such key'));
+    commands.failReads.push(new Error('NOGROUP No such key'));
+    deliver(doorbell, [['hexok:queue:jobs', [['1-1', ['payload', '{}']]]]]);
     await vi.advanceTimersByTimeAsync(0);
     expect(logs.calls).toEqual([
       [
@@ -1657,11 +1769,11 @@ describe('RedisQueue lifecycle', () => {
         },
       ],
     ]);
-    const reads = () =>
-      blocking.calls.filter((call) => call[0] === 'xreadgroup');
-    expect(reads()).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1000);
     expect(reads()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    // The retry takes the entry. Its read was full, so one more read finds the stream drained.
+    expect(reads()).toHaveLength(4);
+    expect(commands.calls.filter((call) => call[0] === 'xack')).toHaveLength(1);
     await queue.stop();
   });
 
@@ -1782,18 +1894,38 @@ describe('RedisQueue lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('stop cancels a read loop backoff', async () => {
+  it('stop cancels a doorbell backoff and a read backoff', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const logs = recordingLogger();
+    const queue = new RedisQueue({
+      redis: 'redis://127.0.0.1:6379',
+      logger: logs.sink,
+    });
     await queue.start();
     await subscribe(queue, 'jobs', {
       consumerGroup: 'billing',
       handler: async () => 'ack',
     });
-    const blocking = FakeRedis.instances[1];
-    if (!blocking) throw new Error('missing blocking client');
-    blocking.pending?.reject(new Error('LOADING'));
+    const commands = FakeRedis.instances[0];
+    const doorbell = FakeRedis.instances[1];
+    if (!commands || !doorbell) throw new Error('missing clients');
+    commands.failReads.push(new Error('LOADING'));
+    deliver(doorbell, [['hexok:queue:jobs', [['1-1', ['payload', '{}']]]]]);
     await vi.advanceTimersByTimeAsync(0);
+    doorbell.pending?.reject(new Error('LOADING'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(logs.calls.map((call) => [call[0], call[2]])).toEqual([
+      [
+        'error',
+        {
+          adapter: 'queue',
+          connection: 'commands',
+          topic: 'jobs',
+          group: 'billing',
+        },
+      ],
+      ['error', { adapter: 'queue', connection: 'blocking' }],
+    ]);
     const stopping = queue.stop().then(() => 'stopped');
     const waited = vi.advanceTimersByTimeAsync(500).then(() => 'waiting');
     await expect(Promise.race([stopping, waited])).resolves.toBe('stopped');
@@ -1840,22 +1972,25 @@ describe('RedisQueue reliability', () => {
     await queue.stop();
   });
 
-  it('the heartbeat claims every entry of a read batch while the first is handled', async () => {
+  it('the heartbeat claims every entry of a read batch while they are handled', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 300,
     });
     await queue.start();
-    let release: (value: 'ack') => void = () => {};
-    await subscribe(queue, 'jobs', {
+    const releases: Array<(value: 'ack') => void> = [];
+    // A read asks for at most the free slots, so three slots let one read return all three.
+    await queue.subscribe('jobs', {
       consumerGroup: 'billing',
+      maxDeliveries: 'unlimited',
+      concurrency: 3,
       handler: () =>
-        new Promise((resolve) => {
-          release = resolve;
+        new Promise<'ack'>((resolve) => {
+          releases.push(resolve);
         }),
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       [
         'hexok:queue:jobs',
         [
@@ -1869,7 +2004,7 @@ describe('RedisQueue reliability', () => {
     const commands = FakeRedis.instances[0];
     const claims = commands?.calls.filter((call) => call[0] === 'xclaim');
     expect(claims?.[0]?.slice(5)).toEqual(['4-1', '4-2', '4-3', 'JUSTID']);
-    release('ack');
+    for (const release of releases) release('ack');
     await queue.stop();
   });
 
@@ -1885,7 +2020,7 @@ describe('RedisQueue reliability', () => {
           release = resolve;
         }),
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['4-1', ['payload', '{}']]]],
     ]);
     await vi.advanceTimersByTimeAsync(0);
@@ -1914,7 +2049,7 @@ describe('RedisQueue reliability', () => {
           release = resolve;
         }),
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['4-1', ['payload', '{}']]]],
     ]);
     await vi.advanceTimersByTimeAsync(0);
@@ -1946,7 +2081,7 @@ describe('RedisQueue reliability', () => {
         finished = true;
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['4-1', ['payload', '{}']]]],
     ]);
     await vi.advanceTimersByTimeAsync(0);
@@ -1971,7 +2106,7 @@ describe('RedisQueue reliability', () => {
         finished = true;
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['4-1', ['payload', '{}']]]],
     ]);
     await vi.advanceTimersByTimeAsync(0);
@@ -2094,7 +2229,7 @@ describe('RedisQueue reliability', () => {
         });
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       [
         'hexok:queue:jobs',
         [
@@ -2130,7 +2265,7 @@ describe('RedisQueue reliability', () => {
       consumerGroup: 'billing',
       handler: () => new Promise(() => {}),
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['4-1', ['payload', '{}']]]],
     ]);
     await vi.advanceTimersByTimeAsync(0);
@@ -2204,10 +2339,11 @@ describe('RedisQueue reliability', () => {
       return { logs, queue, commands };
     }
 
-    function deliver(id: string): void {
-      FakeRedis.instances
-        .at(-1)
-        ?.pending?.resolve([['hexok:queue:jobs', [[id, ['payload', '{}']]]]]);
+    /** The doorbell is the newest client once `subscribe()` resolves. */
+    function deliverOne(id: string): void {
+      deliver(FakeRedis.instances.at(-1), [
+        ['hexok:queue:jobs', [[id, ['payload', '{}']]]],
+      ]);
     }
 
     it.each([
@@ -2230,7 +2366,7 @@ describe('RedisQueue reliability', () => {
             finish();
           },
         });
-        deliver('1-1');
+        deliverOne('1-1');
         await finished;
         expectKept(queue, logs, caller, 'inflight');
         await queue.stop();
@@ -2286,7 +2422,7 @@ describe('RedisQueue reliability', () => {
         consumerGroup: 'billing',
         handler: () => new Promise(() => {}),
       });
-      deliver('1-1');
+      deliverOne('1-1');
       await vi.advanceTimersByTimeAsync(0);
       const stopping = queue.stop();
       await vi.advanceTimersByTimeAsync(500);
@@ -2516,7 +2652,7 @@ describe('RedisQueue reliability', () => {
       consumerGroup: 'billing',
       handler: () => new Promise(() => {}),
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['4-1', ['payload', '{}']]]],
     ]);
     await vi.advanceTimersByTimeAsync(0);
@@ -2531,21 +2667,25 @@ describe('RedisQueue reliability', () => {
     await queue.stop();
   });
 
-  it('unsubscribe ends a read on a reconnecting blocking client', async () => {
+  it('unsubscribe of the last subscription ends a doorbell read on a reconnecting client', async () => {
     const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
     await queue.start();
     await subscribe(queue, 'jobs', {
       consumerGroup: 'billing',
       handler: async () => 'ack',
     });
-    const blocking = FakeRedis.instances[1];
-    if (!blocking) throw new Error('missing blocking client');
-    blocking.pending?.resolve(null);
-    blocking.goOffline();
+    const doorbell = FakeRedis.instances[1];
+    if (!doorbell) throw new Error('missing doorbell client');
+    doorbell.ring(null);
+    doorbell.goOffline();
     await new Promise((resolve) => setImmediate(resolve));
+    expect(doorbell.calls.filter((call) => call[0] === 'xread')).toHaveLength(
+      2,
+    );
     await expect(
       promptly(queue.unsubscribe('jobs', { consumerGroup: 'billing' })),
     ).resolves.toBe('settled');
+    expect(doorbell.calls).toContainEqual(['disconnect']);
     expect(callsOf(FakeRedis.instances[0], 'DELCONSUMER')).toHaveLength(1);
     await queue.stop();
   });
@@ -2813,7 +2953,7 @@ describe('RedisQueue reliability', () => {
         throw thrown;
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['9-1', ['payload', '{"n":1}']]]],
     ]);
     await vi.waitFor(() => {
@@ -2876,7 +3016,7 @@ describe('RedisQueue reliability', () => {
       maxDeliveries: 2,
       handler: async () => 'retry',
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['9-2', ['payload', '{}']]]],
     ]);
     await vi.waitFor(() => {
@@ -2914,7 +3054,7 @@ describe('RedisQueue reliability', () => {
         return 'ack';
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['9-3', ['payload', '{"n":3}']]]],
     ]);
     await vi.waitFor(() => {
@@ -2964,7 +3104,7 @@ describe('RedisQueue reliability', () => {
         maxDeliveries: 2,
         handler: async () => returned,
       });
-      FakeRedis.instances[1]?.pending?.resolve([
+      deliver(FakeRedis.instances[1], [
         ['hexok:queue:jobs', [['9-4', ['payload', '{}']]]],
       ]);
       await vi.waitFor(() => {
@@ -2999,7 +3139,7 @@ describe('RedisQueue reliability', () => {
         throw new Error('nope');
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['9-5', ['payload', '{}']]]],
     ]);
     await vi.waitFor(() => {
@@ -3024,7 +3164,7 @@ describe('RedisQueue reliability', () => {
         return 'retry';
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['9-6', ['payload', '{}']]]],
     ]);
     await vi.waitFor(() => {
@@ -3054,7 +3194,7 @@ describe('RedisQueue reliability', () => {
         throw new Error('nope');
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       [
         'hexok:queue:codes',
         [['9-7', ['payload', '{"code":"SECRET"}', 'sensitive', '1']]],
@@ -3086,7 +3226,7 @@ describe('RedisQueue reliability', () => {
       maxDeliveries: 1,
       handler: async () => 'retry',
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['9-8', ['payload', '{}']]]],
     ]);
     await vi.waitFor(() => {
@@ -3126,7 +3266,7 @@ describe('RedisQueue reliability', () => {
         return 'ack';
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['9-9', ['payload', '{}']]]],
     ]);
     await vi.waitFor(() => {
@@ -3273,7 +3413,7 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
       handler: async () => results.shift(),
     });
     const blocking = FakeRedis.instances[1];
-    blocking?.pending?.resolve([
+    deliver(blocking, [
       [
         'hexok:queue:jobs',
         [
@@ -3324,7 +3464,7 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
       onError: 'drop',
       handler: async () => ({ retryInMs: -5 }),
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['6-1', ['payload', '{}']]]],
     ]);
     await vi.advanceTimersByTimeAsync(0);
@@ -3348,7 +3488,7 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
         seen.push(id);
       },
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       [
         'hexok:queue:jobs',
         [
@@ -3402,7 +3542,6 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
           adapter: 'queue',
           connection: 'commands',
           topic: 'jobs',
-          group: 'billing',
           heldMs: 60_000,
         },
       ],
@@ -3429,7 +3568,7 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
       consumerGroup: 'billing',
       handler: async () => ({ retryInMs: 10, payload: { secret: 'abc' } }),
     });
-    FakeRedis.instances[1]?.pending?.resolve([
+    deliver(FakeRedis.instances[1], [
       ['hexok:queue:jobs', [['7-1', ['payload', '{}']]]],
     ]);
     await vi.advanceTimersByTimeAsync(0);
@@ -3463,9 +3602,9 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
     await queue.stop();
   });
 
-  it('a read asks only for free slots, and runs up to concurrency handlers at once', async () => {
+  it('a read asks only for free slots, reads again when one frees, and runs up to concurrency handlers at once', async () => {
     vi.useFakeTimers();
-    const { queue } = await started({ batch: 10 });
+    const { queue, commands } = await started({ batch: 10 });
     const release: Array<() => void> = [];
     let running = 0;
     let most = 0;
@@ -3480,14 +3619,14 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
         running -= 1;
       },
     });
-    const blocking = FakeRedis.instances[1];
-    if (!blocking) throw new Error('missing blocking client');
+    const doorbell = FakeRedis.instances[1];
     const counts = () =>
-      blocking.calls
+      commands.calls
         .filter((call) => call[0] === 'xreadgroup')
         .map((call) => call[5]);
+    // subscribe() reads once, for entries already waiting.
     expect(counts()).toEqual([3]);
-    blocking.pending?.resolve([
+    deliver(doorbell, [
       [
         'hexok:queue:jobs',
         [
@@ -3498,8 +3637,9 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
     ]);
     await vi.advanceTimersByTimeAsync(0);
     expect(running).toBe(2);
-    expect(counts()).toEqual([3, 1]);
-    blocking.pending?.resolve([
+    // A short read means the stream is drained, so it does not read again.
+    expect(counts()).toEqual([3, 3]);
+    deliver(doorbell, [
       [
         'hexok:queue:jobs',
         [
@@ -3509,11 +3649,17 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
       ],
     ]);
     await vi.advanceTimersByTimeAsync(0);
-    // The reply held more than the read asked for, so 8-4 waits for a slot.
+    // One slot is free, so the read asks for one, and 8-4 stays in the stream.
     expect(running).toBe(3);
-    expect(counts()).toEqual([3, 1]);
+    expect(counts()).toEqual([3, 3, 1]);
+    expect(commands.unreadBy('hexok:queue:jobs', 'billing')).toEqual([
+      ['8-4', ['payload', '{}']],
+    ]);
+    // The read was full, so the freed slot reads again without a ring.
     release.shift()?.();
     await vi.advanceTimersByTimeAsync(0);
+    expect(counts()).toEqual([3, 3, 1, 1]);
+    expect(commands.unreadBy('hexok:queue:jobs', 'billing')).toEqual([]);
     expect(running).toBe(3);
     expect(most).toBe(3);
     const stopped = settledFlag(queue.stop());
@@ -3522,6 +3668,8 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
     for (const done of release.splice(0)) done();
     await vi.advanceTimersByTimeAsync(0);
     expect(stopped()).toBe(true);
+    // A slot freed during stop() does not read.
+    expect(counts()).toEqual([3, 3, 1, 1]);
   });
 
   it('recovery keeps its cursor and claims again while a full batch comes back', async () => {
@@ -3573,6 +3721,293 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
     expect(
       commands.calls.filter((call) => call[0] === 'xinfo').map((c) => c[2]),
     ).not.toContain('app:delayed:jobs');
+    await queue.stop();
+  });
+});
+
+describe('RedisQueue shared reader', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    FakeRedis.instances.length = 0;
+  });
+
+  async function started(
+    config: Partial<ConstructorParameters<typeof RedisQueue>[0]> = {},
+  ) {
+    const queue = new RedisQueue({
+      redis: 'redis://127.0.0.1:6379',
+      ...config,
+    });
+    await queue.start();
+    const commands = FakeRedis.instances[0];
+    if (!commands) throw new Error('missing commands client');
+    return { queue, commands };
+  }
+
+  function doorbellReads(doorbell: FakeRedis | undefined): unknown[][] {
+    return doorbell?.calls.filter((call) => call[0] === 'xread') ?? [];
+  }
+
+  it('opens one doorbell connection for every subscription, without commandTimeout', async () => {
+    const { queue } = await started({
+      redis: { host: '127.0.0.1', commandTimeout: 500 },
+    });
+    for (const topic of ['jobs', 'mail', 'sms']) {
+      for (const group of ['billing', 'audit']) {
+        await subscribe(queue, topic, {
+          consumerGroup: group,
+          handler: async () => 'ack',
+        });
+      }
+    }
+    expect(FakeRedis.instances).toHaveLength(2);
+    const [commands, doorbell] = FakeRedis.instances;
+    expect(commands?.args[0]).toMatchObject({ commandTimeout: 500 });
+    expect(doorbell?.args[0]).toMatchObject({
+      host: '127.0.0.1',
+      commandTimeout: undefined,
+    });
+    // Each topic subscribed after the doorbell's first read joins its next one.
+    doorbell?.ring(null);
+    await vi.waitFor(() => {
+      expect(doorbellReads(doorbell)).toHaveLength(2);
+    });
+    expect(doorbellReads(doorbell)[1]).toEqual([
+      'xread',
+      'COUNT',
+      1,
+      'BLOCK',
+      1000,
+      'STREAMS',
+      'hexok:queue:jobs',
+      'hexok:queue:mail',
+      'hexok:queue:sms',
+      '0-0',
+      '0-0',
+      '0-0',
+    ]);
+    await queue.stop();
+  });
+
+  it('one ring wakes every group on the topic, and each group handles the entry', async () => {
+    vi.useFakeTimers();
+    const { queue, commands } = await started();
+    const handled: string[] = [];
+    for (const group of ['billing', 'audit']) {
+      await subscribe(queue, 'jobs', {
+        consumerGroup: group,
+        handler: async (message) => {
+          handled.push(`${group}:${message.id}`);
+        },
+      });
+    }
+    await subscribe(queue, 'other', {
+      consumerGroup: 'billing',
+      handler: async () => 'ack',
+    });
+    const reads = () =>
+      commands.calls.filter((call) => call[0] === 'xreadgroup').length;
+    // subscribe() reads once per subscription.
+    expect(reads()).toBe(3);
+    deliver(FakeRedis.instances[1], [
+      ['hexok:queue:jobs', [['2-1', ['payload', '{}']]]],
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(handled.sort()).toEqual(['audit:2-1', 'billing:2-1']);
+    // Each jobs group read until a short read. The other topic did not read.
+    const jobsReads = commands.calls
+      .filter((call) => call[0] === 'xreadgroup')
+      .slice(3)
+      .map((call) => [call[2], call[7]]);
+    expect(jobsReads.sort()).toEqual([
+      ['audit', 'hexok:queue:jobs'],
+      ['audit', 'hexok:queue:jobs'],
+      ['billing', 'hexok:queue:jobs'],
+      ['billing', 'hexok:queue:jobs'],
+    ]);
+    await queue.stop();
+  });
+
+  it('moves to the stream tail before waking, so a burst rings once', async () => {
+    vi.useFakeTimers();
+    const { queue, commands } = await started();
+    const handled: string[] = [];
+    await queue.subscribe('jobs', {
+      consumerGroup: 'billing',
+      maxDeliveries: 'unlimited',
+      concurrency: 5,
+      handler: async (message) => {
+        handled.push(message.id);
+      },
+    });
+    const doorbell = FakeRedis.instances[1];
+    deliver(doorbell, [
+      [
+        'hexok:queue:jobs',
+        [
+          ['5-1', ['payload', '{}']],
+          ['5-2', ['payload', '{}']],
+          ['5-3', ['payload', '{}']],
+        ],
+      ],
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(handled).toEqual(['5-1', '5-2', '5-3']);
+    // XREAD replied with 5-1. The tail is 5-3, so the next read waits for an entry after it.
+    expect(doorbell?.calls).toContainEqual([
+      'xrevrange',
+      'hexok:queue:jobs',
+      '+',
+      '-',
+      'COUNT',
+      1,
+    ]);
+    expect(doorbellReads(doorbell).at(-1)?.at(-1)).toBe('5-3');
+    expect(doorbellReads(doorbell)).toHaveLength(2);
+    // The subscribe read, then one read for the whole burst.
+    expect(
+      commands.calls.filter((call) => call[0] === 'xreadgroup'),
+    ).toHaveLength(2);
+    await queue.stop();
+  });
+
+  it('a topic subscribed while the doorbell blocks starts from its tail at subscribe', async () => {
+    vi.useFakeTimers();
+    const { queue, commands } = await started();
+    await subscribe(queue, 'jobs', {
+      consumerGroup: 'billing',
+      handler: async () => 'ack',
+    });
+    const doorbell = FakeRedis.instances[1];
+    commands.tails.set('hexok:queue:other', '3-7');
+    await subscribe(queue, 'other', {
+      consumerGroup: 'billing',
+      handler: async () => 'ack',
+    });
+    expect(FakeRedis.instances).toHaveLength(2);
+    expect(commands.calls).toContainEqual([
+      'xrevrange',
+      'hexok:queue:other',
+      '+',
+      '-',
+      'COUNT',
+      1,
+    ]);
+    // The blocked read still watches jobs alone.
+    expect(doorbellReads(doorbell)).toHaveLength(1);
+    expect(doorbellReads(doorbell)[0]?.slice(6)).toEqual([
+      'hexok:queue:jobs',
+      '0-0',
+    ]);
+    doorbell?.ring(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(doorbellReads(doorbell)[1]?.slice(6)).toEqual([
+      'hexok:queue:jobs',
+      'hexok:queue:other',
+      '0-0',
+      '3-7',
+    ]);
+    await queue.stop();
+  });
+
+  it('keeps the doorbell until the last subscription ends, and opens a new one after', async () => {
+    vi.useFakeTimers();
+    const { queue, commands } = await started({ promoteMs: 100 });
+    for (const topic of ['jobs', 'other']) {
+      await subscribe(queue, topic, {
+        consumerGroup: 'billing',
+        handler: async () => 'ack',
+      });
+    }
+    const doorbell = FakeRedis.instances[1];
+    await queue.unsubscribe('jobs', { consumerGroup: 'billing' });
+    expect(doorbell?.calls).not.toContainEqual(['disconnect']);
+    doorbell?.ring(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(doorbellReads(doorbell).at(-1)?.slice(6)).toEqual([
+      'hexok:queue:other',
+      '0-0',
+    ]);
+    await queue.unsubscribe('other', { consumerGroup: 'billing' });
+    expect(doorbell?.calls).toContainEqual(['disconnect']);
+    // The promote timer ends with the doorbell.
+    const evals = () => commands.scripts.filter((s) => s === promoteDueScript);
+    const promoted = evals().length;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(evals()).toHaveLength(promoted);
+    await subscribe(queue, 'jobs', {
+      consumerGroup: 'billing',
+      handler: async () => 'ack',
+    });
+    expect(FakeRedis.instances).toHaveLength(3);
+    expect(doorbellReads(FakeRedis.instances[2])).toHaveLength(1);
+    await queue.stop();
+    expect(FakeRedis.instances[2]?.calls).toContainEqual(['disconnect']);
+  });
+
+  it('reads on the recovery interval when the doorbell missed an entry', async () => {
+    vi.useFakeTimers();
+    const { queue } = await started({ visibilityMs: 1000 });
+    const handled: string[] = [];
+    await subscribe(queue, 'jobs', {
+      consumerGroup: 'billing',
+      handler: async (message) => {
+        handled.push(message.id);
+      },
+    });
+    const doorbell = FakeRedis.instances[1];
+    if (!doorbell) throw new Error('missing doorbell client');
+    add(doorbell, [['hexok:queue:jobs', [['6-1', ['payload', '{}']]]]]);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(handled).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(handled).toEqual(['6-1']);
+    await queue.stop();
+  });
+
+  it('promotes every subscribed topic once per tick in one script', async () => {
+    vi.useFakeTimers();
+    const logs = recordingLogger();
+    const { queue, commands } = await started({
+      promoteMs: 1000,
+      logger: logs.sink,
+    });
+    for (const [topic, group] of [
+      ['jobs', 'billing'],
+      ['jobs', 'audit'],
+      ['other', 'billing'],
+    ] as const) {
+      await subscribe(queue, topic, {
+        consumerGroup: group,
+        handler: async () => 'ack',
+      });
+    }
+    const wrongType =
+      'WRONGTYPE Operation against a key holding the wrong kind of value';
+    commands.promoteReplies.set('hexok:queue:jobs', wrongType);
+    await vi.advanceTimersByTimeAsync(1000);
+    const evals = commands.calls.filter((call) => call[0] === 'eval');
+    expect(evals).toEqual([
+      [
+        'eval',
+        4,
+        'hexok:queue-delayed:jobs',
+        'hexok:queue:jobs',
+        'hexok:queue-delayed:other',
+        'hexok:queue:other',
+        10000,
+        9000,
+        1000,
+      ],
+    ]);
+    // A bad key fails only its own topic.
+    expect(logs.calls).toEqual([
+      [
+        'error',
+        new Error(wrongType),
+        { adapter: 'queue', connection: 'commands', topic: 'jobs' },
+      ],
+    ]);
     await queue.stop();
   });
 });

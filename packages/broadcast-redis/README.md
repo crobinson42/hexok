@@ -106,7 +106,7 @@ An integration test runs this line as a real user and fails if `ACL LOG` records
 
 | Option | Default | Why |
 | --- | --- | --- |
-| `redis` | required | A URL or ioredis options for both connections. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
+| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Both connections use it. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
 | `stopTimeoutMs` | `1000` | The total time `stop()` may take. Pub/sub holds no state to drain, so stop only needs time for `QUIT`. |
 | `startTimeoutMs` | unset | Unset, `start()` waits for Redis. Set it under an orchestrator, so `start()` rejects with `StartTimeout` and the process restarts. |
 | `channelPrefix` | `'hexok:broadcast:'` | Redis pub/sub ignores the DB index, so the prefix keeps apps that share a Redis apart. |

@@ -8,14 +8,15 @@ import {
   type LifecycleState,
   type LogSink,
   openRedis,
+  type RedisConnection,
   RedisLifecycle,
 } from '@hexok/ioredis-lifecycle';
 import { Adapter } from 'hexok';
-import type { Redis, RedisOptions } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { decodeJson, encodeJson } from './codec.js';
 
 export interface RedisBroadcastConfig {
-  readonly redis: string | RedisOptions;
+  readonly redis: RedisConnection;
   readonly channelPrefix?: string;
   readonly encode?: (payload: unknown) => string;
   readonly decode?: (raw: string) => unknown;
@@ -43,7 +44,7 @@ interface Listening {
 }
 
 export class RedisBroadcast extends Adapter(Broadcast) {
-  readonly #redis: string | RedisOptions;
+  readonly #redis: RedisConnection;
   readonly #channelPrefix: string;
   readonly #encode: (payload: unknown) => string;
   readonly #decode: (raw: string) => unknown;

@@ -48,7 +48,7 @@ To debug a session, hash its id with `sessionKey(id, keyPrefix)`, then use `HGET
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `redis` | required | A Redis URL or ioredis options. The store opens its own client. |
+| `redis` | required | A Redis URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. The store opens its own client. |
 | `identity` | required | The identity's Standard Schema. |
 | `idleSeconds`, `absoluteSeconds` | required | Both clocks. `sessionConfig(env)` from `@hexok/auth` reads them. |
 | `keyPrefix` | `hexok:session:` | Every key starts with it. |

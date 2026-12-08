@@ -9,6 +9,7 @@ import {
   type LifecycleState,
   type LogSink,
   openRedis,
+  type RedisConnection,
   RedisLifecycle,
 } from '@hexok/ioredis-lifecycle';
 import {
@@ -20,7 +21,7 @@ import {
   validate,
   validationError,
 } from 'hexok';
-import type { Redis, RedisOptions } from 'ioredis';
+import type { Redis } from 'ioredis';
 
 type Clients = { readonly commands: Redis };
 
@@ -68,8 +69,8 @@ return {'live', identity}
 
 export interface RedisSessionStoreConfig<S extends StandardSchemaV1>
   extends SessionConfig {
-  /** A Redis URL or ioredis options. The store opens its own client. */
-  readonly redis: string | RedisOptions;
+  /** A Redis URL, ioredis options, or `{ url, options }`. The store opens its own client. */
+  readonly redis: RedisConnection;
   /**
    * The identity a session holds, as its JSON form. It types the store and
    * checks every identity on `open` and on every read.
@@ -112,7 +113,7 @@ export function sessionKey(id: string, keyPrefix = DEFAULT_KEY_PREFIX): string {
 export class RedisSessionStore<S extends StandardSchemaV1> extends Adapter(
   SessionStore,
 )<Infer<S>> {
-  readonly #redis: string | RedisOptions;
+  readonly #redis: RedisConnection;
   readonly #identity: S;
   readonly #keyPrefix: string;
   readonly #idleMs: number;

@@ -137,7 +137,7 @@ Unset, `start()` waits for Redis, which suits compose-style boot. Set it under a
 
 An invalid `stopTimeoutMs` or `startTimeoutMs` throws a `RangeError` that starts with the adapter name.
 
-`openRedis(redis)` takes a URL or ioredis options and sets `maxRetriesPerRequest: null`. Options you pass win.
+`openRedis(redis, overrides?)` takes a `RedisConnection` and sets `maxRetriesPerRequest: null`. A `RedisConnection` is a URL, ioredis options, or `{ url, options }`. With `{ url, options }`, what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Options you pass win over `maxRetriesPerRequest`. `overrides` win over both. An adapter uses them for a setting one client needs, such as no `commandTimeout` on a blocking connection.
 
 `sleep(ms, signal?)` resolves after `ms` or as soon as `signal` aborts. Use it for backoff. It never rejects and leaves no timer or listener.
 
@@ -151,11 +151,12 @@ import {
   type LogSink,
   openRedis,
   RedisLifecycle,
+  type RedisConnection,
 } from '@hexok/ioredis-lifecycle';
-import type { Redis, RedisOptions } from 'ioredis';
+import type { Redis } from 'ioredis';
 
 export interface RedisLockConfig {
-  readonly redis: string | RedisOptions;
+  readonly redis: RedisConnection;
   /** Default 5000. */
   readonly stopTimeoutMs?: number;
   readonly logger?: LogSink;
@@ -164,7 +165,7 @@ export interface RedisLockConfig {
 const silent: LogSink = { debug() {}, info() {}, warn() {}, error() {} };
 
 export class RedisLock {
-  readonly #redis: string | RedisOptions;
+  readonly #redis: RedisConnection;
   readonly #logger: LogSink;
   readonly #lifecycle: RedisLifecycle<{ commands: Redis }>;
   readonly #held = new Set<string>();

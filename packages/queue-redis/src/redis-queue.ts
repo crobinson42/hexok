@@ -5,6 +5,7 @@ import {
   type LifecycleState,
   type LogSink,
   openRedis,
+  type RedisConnection,
   RedisLifecycle,
   sleep,
 } from '@hexok/ioredis-lifecycle';
@@ -23,7 +24,7 @@ import {
   retryExhausted,
 } from '@hexok/queue';
 import { Adapter } from 'hexok';
-import type { Redis, RedisOptions } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { decodeJson, encodeJson } from './codec.js';
 import {
   maintainStreams,
@@ -55,7 +56,7 @@ export type {
 };
 
 export interface RedisQueueConfig {
-  readonly redis: string | RedisOptions;
+  readonly redis: RedisConnection;
   readonly keyPrefix?: string;
   /** Each topic's delayed entries are the sorted set `<delayedPrefix><topic>`. Default `'hexok:queue-delayed:'`. */
   readonly delayedPrefix?: string;
@@ -294,7 +295,7 @@ function settledOrAborted(
 }
 
 export class RedisQueue extends Adapter(Queue) {
-  readonly #redis: string | RedisOptions;
+  readonly #redis: RedisConnection;
   readonly #keyPrefix: string;
   readonly #delayedPrefix: string;
   readonly #promoteMs: number;

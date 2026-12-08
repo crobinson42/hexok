@@ -60,10 +60,11 @@ export interface RedisQueueConfig {
   readonly keyPrefix?: string;
   /** Each topic's delayed entries are the sorted set `<delayedPrefix><topic>`. Default `'hexok:queue-delayed:'`. */
   readonly delayedPrefix?: string;
-  /** How often each subscription moves due delayed entries into its stream. Default 1000. */
+  /** How often the queue moves due delayed entries of every subscribed topic into their streams, in one script. Default 1000. */
   readonly promoteMs?: number;
   readonly visibilityMs?: number;
   readonly batch?: number;
+  /** How long one doorbell `XREAD` blocks before it reads again. A topic subscribed during a read joins the next one. Default 1000. */
   readonly blockMs?: number;
   readonly maxLen?: number;
   /** Entries older than this are trimmed from the topics this instance published to. The trim is approximate, so older entries can stay. Default one day. */
@@ -131,21 +132,38 @@ interface Subscription {
   readonly waiters: Array<() => void>;
   /** Handler calls in progress, each holding one slot. */
   readonly running: Set<Promise<void>>;
-  readonly blocking: Redis;
   heartbeat: ReturnType<typeof setInterval> | undefined;
   recovery: ReturnType<typeof setInterval> | undefined;
-  promote: ReturnType<typeof setInterval> | undefined;
-  promoting: boolean;
-  /** When promote runs started finding the stream at its back-pressure mark, and when that was last logged. */
-  heldSince: number | undefined;
-  heldLoggedAt: number | undefined;
   /** Where the next `XAUTOCLAIM` resumes. */
   claimCursor: string;
   /** `XAUTOCLAIM` runs. */
   readonly recovering: Set<Promise<void>>;
-  /** Resolves when the read loop ends. Handlers it started can still be in `running`. */
-  readonly done: Promise<void>;
-  readonly finish: () => void;
+  /** The stream may hold entries this subscription has not read. A read clears it, and a full read or a wake sets it again. */
+  wanted: boolean;
+  /** The reads in progress, if any. Handlers they started can still be in `running`. */
+  pumping: Promise<void> | undefined;
+}
+
+/** A subscribed topic. The doorbell watches its stream, and the promote script moves its delayed entries. */
+interface Topic {
+  readonly name: string;
+  readonly key: string;
+  readonly delayedKey: string;
+  /** The newest entry id the doorbell has seen. An entry after it wakes the topic's subscriptions. */
+  lastId: string;
+  readonly subs: Set<Subscription>;
+  /** When promote runs started finding the stream at its back-pressure mark, and when that was last logged. */
+  heldSince: number | undefined;
+  heldLoggedAt: number | undefined;
+}
+
+/** What every subscription shares: one blocking doorbell connection and one promote timer. It exists while any subscription does. */
+interface Reader {
+  readonly client: Redis;
+  /** Ends the doorbell loop and its read. */
+  readonly abort: AbortController;
+  readonly promote: ReturnType<typeof setInterval>;
+  promoting: boolean;
 }
 
 /** One handler call. `active` turns false when the handler returns. `run` is its entry's dispatch, in `running`. */
@@ -169,7 +187,7 @@ const PROMOTE_MAX = 1000;
 /** A promote run never fills a stream past this share of `maxLen`, so `MAXLEN ~` does not trim entries it just moved. */
 const BACK_PRESSURE = 0.9;
 
-/** How long promote runs find the stream at its mark before a subscription logs it, and how often it logs again. */
+/** How long promote runs find the stream at its mark before the queue logs it, and how often it logs again. */
 const HELD_LOG_MS = 60_000;
 
 const noopSink: LogSink = {
@@ -247,6 +265,12 @@ function fieldOf(fields: string[], name: string): string | undefined {
   return undefined;
 }
 
+/** The id of the stream's newest entry, or `0-0` when it has none. */
+async function tailOf(client: Redis, key: string): Promise<string> {
+  const rows = await client.xrevrange(key, '+', '-', 'COUNT', 1);
+  return rows[0]?.[0] ?? '0-0';
+}
+
 async function createGroup(
   commands: Redis,
   key: string,
@@ -261,14 +285,14 @@ async function createGroup(
 }
 
 /**
- * The subscription's read loop, its `XAUTOCLAIM` runs, then every handler they started.
+ * The subscription's reads, its `XAUTOCLAIM` runs, then every handler they started.
  * `caller` is a handler of `sub` that called `stop()` or `unsubscribe()`. Its own run is left out, so it does not wait for itself.
  */
 async function handlersOf(
   sub: Subscription,
   caller?: HandlerCall,
 ): Promise<void> {
-  await Promise.all([sub.done, ...sub.recovering]);
+  await Promise.all([sub.pumping, ...sub.recovering]);
   await Promise.all([...sub.running].filter((run) => run !== caller?.run));
 }
 
@@ -315,6 +339,9 @@ export class RedisQueue extends Adapter(Queue) {
   readonly #published = new Set<string>();
   #kept: RedisQueueKeptConsumer[] = [];
   readonly #subs = new Map<string, Subscription>();
+  /** Subscribed topics by stream key. */
+  readonly #topics = new Map<string, Topic>();
+  #reader: Reader | undefined;
   /**
    * The handler call running now. A handler that calls `unsubscribe` on its own subscription, or `stop()`, would otherwise wait for itself until `stopTimeoutMs`.
    * The mark is per call and ends when the handler returns. Work it leaves behind, such as a timer, inherits the context, and must not count as the handler.
@@ -491,18 +518,15 @@ export class RedisQueue extends Adapter(Queue) {
     await this.#lifecycle.run('subscribe', ({ commands }) =>
       createGroup(commands, key, group, startId),
     );
+    // The doorbell wakes on entries after this tail. The first read below takes those before it.
+    const tail = this.#topics.has(key)
+      ? undefined
+      : await this.#lifecycle.run('subscribe', ({ commands }) =>
+          tailOf(commands, key),
+        );
     if (this.#subs.has(mapKey)) throw already;
     // Throws `Stopped` when stop() began during the group create, so no connection opens.
-    const blocking = this.#lifecycle.attach({
-      operation: 'subscribe',
-      connection: 'blocking',
-      open: () => openRedis(this.#redis),
-      fields: { topic, group },
-    });
-    let finish = () => {};
-    const done = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    this.#lifecycle.assertReady('subscribe');
     const sub: Subscription = {
       topic,
       group,
@@ -519,25 +543,24 @@ export class RedisQueue extends Adapter(Queue) {
       free: concurrency,
       waiters: [],
       running: new Set(),
-      blocking,
       heartbeat: undefined,
       recovery: undefined,
-      promote: undefined,
-      promoting: false,
-      heldSince: undefined,
-      heldLoggedAt: undefined,
       claimCursor: '0-0',
       recovering: new Set(),
-      done,
-      finish,
+      wanted: false,
+      pumping: undefined,
     };
     this.#subs.set(mapKey, sub);
+    this.#topicOf(sub, tail ?? '0-0').subs.add(sub);
+    this.#reader ??= this.#openReader();
     const heartbeatMs = Math.max(1, Math.floor(this.#visibilityMs / 3));
     const recoveryMs = Math.max(1, Math.floor(this.#visibilityMs / 2));
     sub.heartbeat = setInterval(() => {
       void this.#heartbeat(sub);
     }, heartbeatMs);
     sub.recovery = setInterval(() => {
+      // A wake the doorbell missed, such as on a stream deleted and created again, is read here.
+      this.#wake(sub);
       // A slow run would otherwise overlap the next and claim the same entries twice.
       if (sub.recovering.size > 0) return;
       const run = this.#recover(sub).finally(() => {
@@ -545,14 +568,7 @@ export class RedisQueue extends Adapter(Queue) {
       });
       sub.recovering.add(run);
     }, recoveryMs);
-    sub.promote = setInterval(() => {
-      if (sub.promoting) return;
-      sub.promoting = true;
-      void this.#promote(sub).finally(() => {
-        sub.promoting = false;
-      });
-    }, this.#promoteMs);
-    void this.#readLoop(sub);
+    this.#wake(sub);
   }
 
   /**
@@ -687,11 +703,7 @@ export class RedisQueue extends Adapter(Queue) {
         );
       }
     } catch (error) {
-      this.#logFailure(
-        error,
-        'consumer release',
-        this.#fields(sub, 'commands'),
-      );
+      this.#logFailure(error, 'consumer release', this.#fields(sub));
     }
   }
 
@@ -704,23 +716,78 @@ export class RedisQueue extends Adapter(Queue) {
     this.#kept.push({ topic, group, consumer, reason });
     if (this.#kept.length > MAX_KEPT_CONSUMERS) this.#kept.shift();
     this.#logger.warn(message, {
-      ...this.#fields(sub, 'commands'),
+      ...this.#fields(sub),
       consumer,
       reason,
     });
   }
 
-  /** Aborts the read, clears the timers, wakes slot waiters, and disconnects the blocking client. A `QUIT` after that could wait in the offline queue. */
+  /** Aborts the read, clears the timers, and wakes slot waiters. The last subscription to close also closes the reader. */
   #closeSub(sub: Subscription): void {
     sub.abort.abort(new Error('queue: the subscription was closed'));
     if (sub.heartbeat) clearInterval(sub.heartbeat);
     if (sub.recovery) clearInterval(sub.recovery);
-    if (sub.promote) clearInterval(sub.promote);
     sub.heartbeat = undefined;
     sub.recovery = undefined;
-    sub.promote = undefined;
     for (const wake of sub.waiters.splice(0)) wake();
-    this.#lifecycle.detach(sub.blocking);
+    const topic = this.#topics.get(sub.key);
+    if (topic?.subs.delete(sub) && topic.subs.size === 0) {
+      this.#topics.delete(sub.key);
+    }
+    if (this.#topics.size === 0) this.#closeReader();
+  }
+
+  /** The subscription's topic. A topic subscribed for the first time starts from `tail`. */
+  #topicOf(sub: Subscription, tail: string): Topic {
+    const known = this.#topics.get(sub.key);
+    if (known) return known;
+    const topic: Topic = {
+      name: sub.topic,
+      key: sub.key,
+      delayedKey: sub.delayedKey,
+      lastId: tail,
+      subs: new Set(),
+      heldSince: undefined,
+      heldLoggedAt: undefined,
+    };
+    this.#topics.set(sub.key, topic);
+    return topic;
+  }
+
+  /**
+   * Opens the doorbell connection and starts the promote timer. Call it only while ready, after the first topic is added.
+   * ioredis applies `commandTimeout` to `XREAD BLOCK`, so the doorbell connection drops it.
+   */
+  #openReader(): Reader {
+    const client = this.#lifecycle.attach({
+      operation: 'subscribe',
+      connection: 'blocking',
+      open: () => openRedis(this.#redis, { commandTimeout: undefined }),
+    });
+    const reader: Reader = {
+      client,
+      abort: new AbortController(),
+      promote: setInterval(() => {
+        if (reader.promoting) return;
+        reader.promoting = true;
+        void this.#promote().finally(() => {
+          reader.promoting = false;
+        });
+      }, this.#promoteMs),
+      promoting: false,
+    };
+    void this.#ring(reader);
+    return reader;
+  }
+
+  /** Ends the doorbell read and disconnects its client. A `QUIT` after that could wait in the offline queue. */
+  #closeReader(): void {
+    const reader = this.#reader;
+    if (!reader) return;
+    this.#reader = undefined;
+    clearInterval(reader.promote);
+    reader.abort.abort(new Error('queue: the reader was closed'));
+    this.#lifecycle.detach(reader.client);
   }
 
   /** Resolves the number of free slots once there is at least one, or 0 when the subscription closes first. */
@@ -746,57 +813,139 @@ export class RedisQueue extends Adapter(Queue) {
   #releaseSlot(sub: Subscription): void {
     sub.free += 1;
     for (const wake of sub.waiters.splice(0)) wake();
+    // A read cut short by full slots, or a wake while they were full, reads now.
+    if (sub.wanted) this.#wake(sub);
   }
 
-  async #readLoop(sub: Subscription): Promise<void> {
+  /** Asks the subscription to read. A read in progress reads again when it ends, and one with no free slot waits for one. */
+  #wake(sub: Subscription): void {
+    if (sub.abort.signal.aborted) return;
+    sub.wanted = true;
+    if (sub.pumping !== undefined || sub.free === 0) return;
+    sub.pumping = this.#pump(sub).finally(() => {
+      sub.pumping = undefined;
+      // A wake that came after the last read began, and found it running.
+      if (sub.wanted) this.#wake(sub);
+    });
+  }
+
+  /**
+   * Reads with non-blocking `XREADGROUP` on the commands connection while the subscription is wanted and has a free slot.
+   * A full read leaves it wanted, so it reads again, now or when a slot frees.
+   */
+  async #pump(sub: Subscription): Promise<void> {
     const { signal } = sub.abort;
     let failures = 0;
-    try {
-      while (!signal.aborted) {
-        // A read asks only for free slots. It holds none while it blocks, so XAUTOCLAIM can still claim.
-        const count = Math.min(this.#batch, await this.#freeSlots(sub));
-        if (count === 0) break;
-        let rows: StreamRead[] | null;
-        try {
-          // `run` adds the abort listener for this one read and removes it when the read settles,
-          // so a settled read and its payload are not retained until the subscription aborts.
-          // The signal also ends a read on a reconnecting client, which never settles, even after disconnect.
-          rows = await this.#lifecycle.run(
-            'subscribe',
-            () =>
-              sub.blocking.xreadgroup(
-                'GROUP',
-                sub.group,
-                sub.consumer,
-                'COUNT',
-                count,
-                'BLOCK',
-                this.#blockMs,
-                'STREAMS',
-                sub.key,
-                '>',
-              ) as Promise<StreamRead[] | null>,
-            { signal },
-          );
-          failures = 0;
-        } catch (error) {
-          if (signal.aborted || LifecycleError.is(error)) break;
-          if (isNoGroup(error)) {
-            if (await this.#restoreGroup(sub)) continue;
-            failures += 1;
-            await sleep(backoffMs(failures), signal);
-            continue;
-          }
-          failures += 1;
-          this.#logFailure(error, 'XREADGROUP', this.#fields(sub, 'blocking'));
-          await sleep(backoffMs(failures), signal);
-          continue;
+    while (sub.wanted && sub.free > 0 && !signal.aborted) {
+      sub.wanted = false;
+      // A read asks only for free slots, so XAUTOCLAIM can still claim into the rest.
+      const count = Math.min(this.#batch, sub.free);
+      let rows: StreamRead[] | null;
+      try {
+        // The signal ends a read on a reconnecting client, which waits in the offline queue.
+        rows = await this.#lifecycle.run(
+          'subscribe',
+          ({ commands }) =>
+            commands.xreadgroup(
+              'GROUP',
+              sub.group,
+              sub.consumer,
+              'COUNT',
+              count,
+              'STREAMS',
+              sub.key,
+              '>',
+            ) as Promise<StreamRead[] | null>,
+          { signal },
+        );
+        failures = 0;
+      } catch (error) {
+        if (signal.aborted || LifecycleError.is(error)) return;
+        sub.wanted = true;
+        if (isNoGroup(error)) {
+          if (await this.#restoreGroup(sub)) continue;
+        } else {
+          this.#logFailure(error, 'XREADGROUP', this.#fields(sub));
         }
-        if (!rows) continue;
-        for (const [, entries] of rows) await this.#handleBatch(sub, entries);
+        failures += 1;
+        await sleep(backoffMs(failures), signal);
+        continue;
       }
-    } finally {
-      sub.finish();
+      let read = 0;
+      for (const [, entries] of rows ?? []) {
+        read += entries.length;
+        await this.#handleBatch(sub, entries);
+      }
+      if (read >= count) sub.wanted = true;
+    }
+  }
+
+  /**
+   * The doorbell. One `XREAD BLOCK` watches every subscribed stream from the last id it saw.
+   * When a stream gains entries, it moves that topic's last id to the stream's tail, then wakes the topic's subscriptions.
+   * Moving to the tail first means a burst rings once, and an entry added after the tail rings again.
+   */
+  async #ring(reader: Reader): Promise<void> {
+    const { signal } = reader.abort;
+    let failures = 0;
+    while (!signal.aborted) {
+      const topics = [...this.#topics.values()];
+      if (topics.length === 0) return;
+      let rows: StreamRead[] | null;
+      try {
+        // The signal ends a read on a reconnecting client, which never settles, even after disconnect.
+        rows = await this.#lifecycle.run(
+          'subscribe',
+          () =>
+            reader.client.xread(
+              'COUNT',
+              1,
+              'BLOCK',
+              this.#blockMs,
+              'STREAMS',
+              ...topics.map((topic) => topic.key),
+              ...topics.map((topic) => topic.lastId),
+            ) as Promise<StreamRead[] | null>,
+          { signal },
+        );
+        failures = 0;
+      } catch (error) {
+        if (signal.aborted || LifecycleError.is(error)) return;
+        failures += 1;
+        this.#logFailure(error, 'XREAD', {
+          adapter: ADAPTER,
+          connection: 'blocking',
+        });
+        await sleep(backoffMs(failures), signal);
+        continue;
+      }
+      for (const [key, entries] of rows ?? []) {
+        const seen = entries.at(-1)?.[0];
+        const tail = await this.#tailFor(reader, key);
+        const topic = this.#topics.get(key);
+        if (topic === undefined) continue;
+        topic.lastId = tail ?? seen ?? topic.lastId;
+        for (const sub of topic.subs) this.#wake(sub);
+      }
+    }
+  }
+
+  /** The stream's tail, read on the doorbell connection, or undefined when that fails. */
+  async #tailFor(reader: Reader, key: string): Promise<string | undefined> {
+    try {
+      return await this.#lifecycle.run(
+        'subscribe',
+        () => tailOf(reader.client, key),
+        { signal: reader.abort.signal },
+      );
+    } catch (error) {
+      if (!reader.abort.signal.aborted) {
+        this.#logFailure(error, 'XREVRANGE', {
+          adapter: ADAPTER,
+          connection: 'blocking',
+        });
+      }
+      return undefined;
     }
   }
 
@@ -898,7 +1047,7 @@ export class RedisQueue extends Adapter(Queue) {
         return pipe.exec();
       });
     } catch (error) {
-      this.#logFailure(error, 'XPENDING', this.#fields(sub, 'commands'));
+      this.#logFailure(error, 'XPENDING', this.#fields(sub));
       return counts;
     }
     if (!Array.isArray(replies)) return counts;
@@ -1056,7 +1205,7 @@ export class RedisQueue extends Adapter(Queue) {
             ? scrubbed(error, error.message)
             : error,
           'retry script',
-          { ...this.#fields(sub, 'commands'), id },
+          { ...this.#fields(sub), id },
         );
       }
     }
@@ -1105,7 +1254,7 @@ export class RedisQueue extends Adapter(Queue) {
       await ack(({ commands }) => commands.xack(sub.key, sub.group, id));
     } catch (error) {
       this.#logFailure(error, 'XACK', {
-        ...this.#fields(sub, 'commands'),
+        ...this.#fields(sub),
         id,
       });
     }
@@ -1121,7 +1270,7 @@ export class RedisQueue extends Adapter(Queue) {
         commands.xclaim(sub.key, sub.group, sub.consumer, 0, ...ids, 'JUSTID'),
       );
     } catch (error) {
-      this.#logFailure(error, 'XCLAIM', this.#fields(sub, 'commands'));
+      this.#logFailure(error, 'XCLAIM', this.#fields(sub));
     }
   }
 
@@ -1166,51 +1315,69 @@ export class RedisQueue extends Adapter(Queue) {
         await this.#restoreGroup(sub);
         return;
       }
-      this.#logFailure(error, 'XAUTOCLAIM', this.#fields(sub, 'commands'));
+      this.#logFailure(error, 'XAUTOCLAIM', this.#fields(sub));
     }
   }
 
-  /** Moves the topic's due delayed entries into its stream. */
-  async #promote(sub: Subscription): Promise<void> {
-    if (sub.abort.signal.aborted) return;
-    let moved: number;
+  /** Moves the due delayed entries of every subscribed topic into its stream, in one script. */
+  async #promote(): Promise<void> {
+    const topics = [...this.#topics.values()];
+    if (topics.length === 0) return;
+    let replies: Array<number | Error>;
     try {
-      moved = await this.#lifecycle.run('subscribe', ({ commands }) =>
-        promoteDue(commands, sub.delayedKey, sub.key, {
-          maxLen: this.#maxLen,
-          mark: Math.floor(this.#maxLen * BACK_PRESSURE),
-          max: PROMOTE_MAX,
-        }),
+      replies = await this.#lifecycle.run('subscribe', ({ commands }) =>
+        promoteDue(
+          commands,
+          topics.map((topic) => ({
+            delayed: topic.delayedKey,
+            stream: topic.key,
+          })),
+          {
+            maxLen: this.#maxLen,
+            mark: Math.floor(this.#maxLen * BACK_PRESSURE),
+            max: PROMOTE_MAX,
+          },
+        ),
       );
     } catch (error) {
-      this.#logFailure(error, 'promote script', this.#fields(sub, 'commands'));
+      this.#logFailure(error, 'promote script', {
+        adapter: ADAPTER,
+        connection: 'commands',
+      });
       return;
     }
-    this.#noteHeld(sub, moved === -1);
+    topics.forEach((topic, i) => {
+      const reply = replies[i];
+      if (reply instanceof Error) {
+        this.#logFailure(reply, 'promote script', this.#topicFields(topic));
+        return;
+      }
+      this.#noteHeld(topic, reply === -1);
+    });
   }
 
   /** Logs an error once the stream has been at its back-pressure mark for `HELD_LOG_MS`, then once every `HELD_LOG_MS` while it stays there. */
-  #noteHeld(sub: Subscription, held: boolean): void {
+  #noteHeld(topic: Topic, held: boolean): void {
     if (!held) {
-      sub.heldSince = undefined;
-      sub.heldLoggedAt = undefined;
+      topic.heldSince = undefined;
+      topic.heldLoggedAt = undefined;
       return;
     }
     const now = Date.now();
-    sub.heldSince ??= now;
-    if (now - sub.heldSince < HELD_LOG_MS) return;
+    topic.heldSince ??= now;
+    if (now - topic.heldSince < HELD_LOG_MS) return;
     if (
-      sub.heldLoggedAt !== undefined &&
-      now - sub.heldLoggedAt < HELD_LOG_MS
+      topic.heldLoggedAt !== undefined &&
+      now - topic.heldLoggedAt < HELD_LOG_MS
     ) {
       return;
     }
-    sub.heldLoggedAt = now;
+    topic.heldLoggedAt = now;
     this.#logger.error(
       new Error(
         'queue: delayed entries are waiting because the stream is at its back-pressure mark, 90% of maxLen',
       ),
-      { ...this.#fields(sub, 'commands'), heldMs: now - sub.heldSince },
+      { ...this.#topicFields(topic), heldMs: now - topic.heldSince },
     );
   }
 
@@ -1222,7 +1389,7 @@ export class RedisQueue extends Adapter(Queue) {
       );
       return true;
     } catch (error) {
-      this.#logFailure(error, 'XGROUP CREATE', this.#fields(sub, 'commands'));
+      this.#logFailure(error, 'XGROUP CREATE', this.#fields(sub));
       // After stop(), the read loop sees the abort and ends.
       return LifecycleError.is(error);
     }
@@ -1273,11 +1440,18 @@ export class RedisQueue extends Adapter(Queue) {
     );
   }
 
-  #fields(
-    sub: Subscription,
-    connection: 'commands' | 'blocking',
-  ): Record<string, unknown> {
-    return { adapter: ADAPTER, connection, topic: sub.topic, group: sub.group };
+  /** Log fields for a command a subscription sends. Every one goes on the commands connection. */
+  #fields(sub: Subscription): Record<string, unknown> {
+    return {
+      adapter: ADAPTER,
+      connection: 'commands',
+      topic: sub.topic,
+      group: sub.group,
+    };
+  }
+
+  #topicFields(topic: Topic): Record<string, unknown> {
+    return { adapter: ADAPTER, connection: 'commands', topic: topic.name };
   }
 
   /** The handler call of `sub` that is the caller and has not yet returned, if there is one. */

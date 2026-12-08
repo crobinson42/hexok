@@ -121,7 +121,7 @@ An integration test runs this line as a real user and fails if `ACL LOG` records
 
 | Option | Default | Why |
 | --- | --- | --- |
-| `redis` | required | A URL or ioredis options. `maxRetriesPerRequest` is `null` unless you set it, so a command waits through an outage instead of failing after 20 retries. |
+| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. `maxRetriesPerRequest` is `null` unless you set it, so a command waits through an outage instead of failing after 20 retries. |
 | `stopTimeoutMs` | `5000` | Releasing locks takes a few round trips, and a lock left behind expires after `lockTtlSec` anyway. Most of it goes to running ticks, so they can finish while they hold their locks. |
 | `startTimeoutMs` | unset | Unset, `start()` waits for Redis. Set it under an orchestrator, so `start()` rejects with `StartTimeout` and the process restarts. |
 | `keyPrefix` | `hexok:sched:` | The lock key is `<keyPrefix>lock:<name>`. Processes that share a prefix share locks. |

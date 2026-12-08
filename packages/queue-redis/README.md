@@ -159,7 +159,7 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 
 | Option | Default | Why |
 | --- | --- | --- |
-| `redis` | required | A URL or ioredis options. Every connection uses it. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
+| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Every connection uses it. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
 | `stopTimeoutMs` | `10000` | How long `stop()` and `unsubscribe()` wait for handlers, consumer removal, and `QUIT`. A handler still running is no longer waited for. It keeps running until the process exits, and its entry is not acked, so another consumer delivers it again after `visibilityMs`. So a stop shorter than `visibilityMs` is safe. |
 | `startTimeoutMs` | unset | Unset, `start()` waits for Redis. Set it under an orchestrator, so `start()` rejects with `StartTimeout` and the process restarts. |
 | `keyPrefix` | `'hexok:queue:'` | Each topic is the stream `<keyPrefix><topic>`. `maintain()` scans this prefix. |

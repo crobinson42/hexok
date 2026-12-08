@@ -1,0 +1,82 @@
+import type { Redis } from 'ioredis';
+import { afterEach, describe, expect, it } from 'vitest';
+import { openRedis } from './open-redis.js';
+
+const clients: Redis[] = [];
+
+function open(...args: Parameters<typeof openRedis>): Redis {
+  const client = openRedis(...args);
+  clients.push(client);
+  return client;
+}
+
+afterEach(() => {
+  for (const client of clients.splice(0)) client.disconnect();
+});
+
+describe('openRedis', () => {
+  it('waits through an outage by default', () => {
+    const client = open('redis://cache.internal:6380/2', { lazyConnect: true });
+    expect(client.options).toMatchObject({
+      host: 'cache.internal',
+      port: 6380,
+      db: 2,
+      maxRetriesPerRequest: null,
+    });
+  });
+
+  it('lets options win over the default', () => {
+    const client = open({ lazyConnect: true, maxRetriesPerRequest: 3 });
+    expect(client.options.maxRetriesPerRequest).toBe(3);
+  });
+
+  it('takes a URL with options, and what the URL states wins', () => {
+    const client = open({
+      url: 'rediss://app:secret@cache.internal:6380/4',
+      options: {
+        lazyConnect: true,
+        host: 'ignored.internal',
+        db: 9,
+        commandTimeout: 2000,
+      },
+    });
+    expect(client.options).toMatchObject({
+      host: 'cache.internal',
+      port: 6380,
+      username: 'app',
+      password: 'secret',
+      db: 4,
+      tls: true,
+      commandTimeout: 2000,
+      maxRetriesPerRequest: null,
+    });
+  });
+
+  it('keeps TLS options from the options when the URL is rediss', () => {
+    const tls = { servername: 'cache.internal' };
+    const client = open({
+      url: 'rediss://cache.internal:6380',
+      options: { lazyConnect: true, tls },
+    });
+    expect(client.options.tls).toEqual(tls);
+  });
+
+  it('applies overrides over every form', () => {
+    const forms = [
+      'redis://cache.internal:6380',
+      { host: 'cache.internal', commandTimeout: 2000 },
+      {
+        url: 'redis://cache.internal:6380',
+        options: { commandTimeout: 2000 },
+      },
+    ] as const;
+    for (const form of forms) {
+      const client = open(form, {
+        lazyConnect: true,
+        commandTimeout: undefined,
+      });
+      expect(client.options.commandTimeout).toBeUndefined();
+      expect(client.options.host).toBe('cache.internal');
+    }
+  });
+});

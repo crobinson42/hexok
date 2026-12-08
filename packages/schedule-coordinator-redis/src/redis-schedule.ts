@@ -5,6 +5,7 @@ import {
   type LifecycleState,
   type LogSink,
   openRedis,
+  type RedisConnection,
   RedisLifecycle,
   type StopContext,
 } from '@hexok/ioredis-lifecycle';
@@ -13,11 +14,11 @@ import {
   type ScheduleRegistration,
 } from '@hexok/schedule-coordinator';
 import { Adapter } from 'hexok';
-import type { Redis, RedisOptions } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { CronPackageScheduler, type CronScheduler } from './cron-scheduler.js';
 
 export interface RedisScheduleConfig {
-  readonly redis: string | RedisOptions;
+  readonly redis: RedisConnection;
   /** Default `hexok:sched:`. */
   readonly keyPrefix?: string;
   /** Default 60, in seconds. A lock this process cannot release expires after this long. */
@@ -78,7 +79,7 @@ interface Running {
 }
 
 export class RedisScheduleCoordinator extends Adapter(ScheduleCoordinator) {
-  readonly #redis: string | RedisOptions;
+  readonly #redis: RedisConnection;
   readonly #keyPrefix: string;
   readonly #lockTtlSec: number;
   readonly #stopTimeoutMs: number;

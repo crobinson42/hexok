@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { channel } from '@hexok/broadcast';
+import type { RedisConnection } from '@hexok/ioredis-lifecycle';
 import {
   describeRedisLifecycle,
   documentedAclRules,
   RedisProxy,
   withAclUser,
 } from '@hexok/test-redis';
-import type { RedisOptions } from 'ioredis';
+import { Redis, type RedisOptions } from 'ioredis';
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { RedisBroadcast } from './redis-broadcast.js';
 
@@ -197,9 +198,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisBroadcast integration', () => {
     await expect(within(unsubscribing, 1000)).resolves.toBeUndefined();
   });
 
-  async function startSubscribePublish(
-    redis: string | RedisOptions,
-  ): Promise<void> {
+  async function startSubscribePublish(redis: RedisConnection): Promise<void> {
     const bus = new RedisBroadcast({ redis, channelPrefix: prefix() });
     buses.push(bus);
     await bus.start();
@@ -234,6 +233,39 @@ describe.skipIf(!process.env.REDIS_URL)('RedisBroadcast integration', () => {
     for (let run = 0; run < 50; run += 1) {
       await startSubscribePublish(redis);
     }
+  });
+
+  it('takes a URL with options', async () => {
+    const url = process.env.REDIS_URL ?? '';
+    await startSubscribePublish({ url, options: { commandTimeout: 2000 } });
+  });
+
+  it('opens the subscriber connection on the first subscribe', async () => {
+    const url = process.env.REDIS_URL ?? '';
+    const connectionName = `hexok-broadcast-it-${randomUUID()}`;
+    const admin = new Redis(url);
+    onTestFinished(async () => {
+      await admin.quit();
+    });
+    const connections = async () => {
+      const list = (await admin.call('CLIENT', 'LIST')) as string;
+      return list
+        .split('\n')
+        .filter((line) => line.includes(` name=${connectionName} `)).length;
+    };
+    const bus = new RedisBroadcast({
+      redis: { url, options: { connectionName } },
+      channelPrefix: prefix(),
+    });
+    buses.push(bus);
+    await bus.start();
+    const news = channel<{ n: number }>('news');
+    await bus.publish(news, { n: 1 });
+    expect(await connections()).toBe(1);
+    await bus.subscribe(news, () => {});
+    expect(await connections()).toBe(2);
+    await bus.stop();
+    expect(await connections()).toBe(0);
   });
 });
 

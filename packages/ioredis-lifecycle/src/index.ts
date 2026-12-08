@@ -1,6 +1,6 @@
 export { LifecycleError } from './errors.js';
 export type { LogSink } from './log-sink.js';
-export { openRedis } from './open-redis.js';
+export { openRedis, type RedisConnection } from './open-redis.js';
 export {
   type AttachOptions,
   type LifecycleState,

@@ -1,5 +1,18 @@
 # @hexok/broadcast-redis
 
+## 1.1.0
+
+### Minor Changes
+
+- [#71](https://github.com/crobinson42/hexok/pull/71) [`9c4ccec`](https://github.com/crobinson42/hexok/commit/9c4ccec5c1c972e3b360d9affda560bc6852e7e4) Thanks [@crobinson42](https://github.com/crobinson42)! - The first `subscribe()` after `start()` opens the subscriber connection, so a process that only publishes holds one connection. `start()` opens and waits for the publisher alone, and `startTimeoutMs` covers only the publisher. `SUBSCRIBE` and `UNSUBSCRIBE` wait for the subscriber to be ready and keep call order, so `enableOfflineQueue: false` still works. A subscriber that ends before it is ready rejects `subscribe()` with `EndedBeforeReady`.
+
+- [#71](https://github.com/crobinson42/hexok/pull/71) [`27ac43d`](https://github.com/crobinson42/hexok/commit/27ac43d2b57ec01616e2b3d733cc105e048ccbed) Thanks [@crobinson42](https://github.com/crobinson42)! - `redis` takes a URL, ioredis options, or `{ url, options }`. With `{ url, options }`, what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest, such as `commandTimeout`. `@hexok/ioredis-lifecycle` exports the `RedisConnection` type, and `openRedis(redis, overrides?)` applies `overrides` over every form.
+
+### Patch Changes
+
+- Updated dependencies [[`27ac43d`](https://github.com/crobinson42/hexok/commit/27ac43d2b57ec01616e2b3d733cc105e048ccbed)]:
+  - @hexok/ioredis-lifecycle@1.2.0
+
 ## 1.0.4
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @hexok/auth-redis
 
+## 0.2.0
+
+### Minor Changes
+
+- [#71](https://github.com/crobinson42/hexok/pull/71) [`27ac43d`](https://github.com/crobinson42/hexok/commit/27ac43d2b57ec01616e2b3d733cc105e048ccbed) Thanks [@crobinson42](https://github.com/crobinson42)! - `redis` takes a URL, ioredis options, or `{ url, options }`. With `{ url, options }`, what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest, such as `commandTimeout`. `@hexok/ioredis-lifecycle` exports the `RedisConnection` type, and `openRedis(redis, overrides?)` applies `overrides` over every form.
+
+### Patch Changes
+
+- Updated dependencies [[`27ac43d`](https://github.com/crobinson42/hexok/commit/27ac43d2b57ec01616e2b3d733cc105e048ccbed)]:
+  - @hexok/ioredis-lifecycle@1.2.0
+
 ## 0.1.1
 
 ### Patch Changes

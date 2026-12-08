@@ -124,6 +124,13 @@ function track(promise: Promise<void>) {
   return state;
 }
 
+function last(): FakeRedis {
+  const redis = FakeRedis.instances.at(-1);
+  if (!redis) throw new Error('no redis client opened');
+  return redis;
+}
+
+/** The publisher and subscriber of a bus that started and then subscribed, in that order. */
 function lastPair(): [FakeRedis, FakeRedis] {
   const [publisher, subscriber] = FakeRedis.instances.slice(-2);
   if (!publisher || !subscriber) throw new Error('no redis clients opened');
@@ -203,17 +210,15 @@ describe('RedisBroadcast', () => {
       FakeRedis.readyOnOpen = true;
     });
 
-    it('stays pending until both connections are ready', async () => {
+    it('opens only the publisher and stays pending until it is ready', async () => {
       FakeRedis.readyOnOpen = false;
+      const opened = FakeRedis.instances.length;
       const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
       const state = track(bus.start());
-      const [publisher, subscriber] = lastPair();
+      expect(FakeRedis.instances.length).toBe(opened + 1);
       await tick();
       expect(state.settled).toBe(false);
-      publisher.emit('ready');
-      await tick();
-      expect(state.settled).toBe(false);
-      subscriber.emit('ready');
+      last().emit('ready');
       await tick();
       expect(state).toEqual({ settled: true, error: undefined });
       await bus.stop();
@@ -227,42 +232,38 @@ describe('RedisBroadcast', () => {
         logger: sink(errors),
       });
       const state = track(bus.start());
-      const [publisher, subscriber] = lastPair();
+      const publisher = last();
       const refused = new Error('connect ECONNREFUSED');
-      subscriber.emit('error', refused);
+      publisher.emit('error', refused);
       await tick();
       expect(state.settled).toBe(false);
       expect(errors).toEqual([
         {
           message: refused,
-          fields: { adapter: 'broadcast', connection: 'subscriber' },
+          fields: { adapter: 'broadcast', connection: 'publisher' },
         },
       ]);
       publisher.emit('ready');
-      subscriber.emit('ready');
       await tick();
       expect(state).toEqual({ settled: true, error: undefined });
       await bus.stop();
     });
 
-    it('rejects on end, closes both clients, and can start again', async () => {
+    it('rejects on end, closes the publisher, and can start again', async () => {
       FakeRedis.readyOnOpen = false;
       const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
       const first = bus.start();
-      const [publisher, subscriber] = lastPair();
+      const publisher = last();
       publisher.emit('end');
       await expect(first).rejects.toMatchObject({ code: 'EndedBeforeReady' });
       expect(publisher.disconnects).toBe(1);
-      expect(subscriber.disconnects).toBe(1);
       await expect(bus.publish(news, { a: 1 })).rejects.toMatchObject({
         code: 'NotStarted',
       });
 
       FakeRedis.readyOnOpen = true;
       await bus.start();
-      const [nextPublisher, nextSubscriber] = lastPair();
-      expect(nextPublisher).not.toBe(publisher);
-      expect(nextSubscriber).not.toBe(subscriber);
+      expect(last()).not.toBe(publisher);
       await bus.publish(news, { a: 1 });
       await bus.stop();
     });
@@ -271,25 +272,21 @@ describe('RedisBroadcast', () => {
       FakeRedis.readyOnOpen = false;
       const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
       const state = track(bus.start());
-      const [publisher, subscriber] = lastPair();
+      const publisher = last();
       await bus.stop();
       await tick();
       expect(state.settled).toBe(true);
       expect(state.error).toMatchObject({ code: 'Stopped' });
-      for (const redis of [publisher, subscriber]) {
-        expect(redis.disconnects).toBe(1);
-        expect(redis.listeners.get('ready')?.size ?? 0).toBe(0);
-        expect(redis.listeners.get('end')?.size ?? 0).toBe(0);
-      }
+      expect(publisher.disconnects).toBe(1);
+      expect(publisher.listeners.get('ready')?.size ?? 0).toBe(0);
+      expect(publisher.listeners.get('end')?.size ?? 0).toBe(0);
     });
 
     it('rejects start when stop is called after ready but before it resolves', async () => {
       FakeRedis.readyOnOpen = false;
       const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
       const started = bus.start();
-      const [publisher, subscriber] = lastPair();
-      publisher.emit('ready');
-      subscriber.emit('ready');
+      last().emit('ready');
       const stopped = bus.stop();
       await expect(started).rejects.toMatchObject({ code: 'Stopped' });
       await stopped;
@@ -303,9 +300,42 @@ describe('RedisBroadcast', () => {
         redis: { host: '127.0.0.1', lazyConnect: true },
       });
       await bus.start();
-      const [publisher, subscriber] = lastPair();
+      const publisher = last();
       expect(publisher.connects).toBe(1);
+      await bus.subscribe(news, () => {});
+      const subscriber = last();
+      expect(subscriber).not.toBe(publisher);
       expect(subscriber.connects).toBe(1);
+      expect(subscriber.commands).toEqual([
+        ['subscribe', 'hexok:broadcast:news'],
+      ]);
+      await bus.stop();
+    });
+
+    it('opens the subscriber on the first subscribe, and again after a restart', async () => {
+      const opened = FakeRedis.instances.length;
+      const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
+      await bus.start();
+      const publisher = last();
+      await bus.publish(news, { a: 1 });
+      expect(FakeRedis.instances.length).toBe(opened + 1);
+      await bus.subscribe(news, () => {});
+      await bus.subscribe(channel('other'), () => {});
+      expect(FakeRedis.instances.length).toBe(opened + 2);
+      const subscriber = last();
+      expect(subscriber.commands).toEqual([
+        ['subscribe', 'hexok:broadcast:news'],
+        ['subscribe', 'hexok:broadcast:other'],
+      ]);
+      await bus.stop();
+      expect(publisher.quits).toBe(1);
+      expect(subscriber.quits).toBe(1);
+
+      await bus.start();
+      await bus.subscribe(news, () => {});
+      expect(FakeRedis.instances.length).toBe(opened + 4);
+      expect(last()).not.toBe(subscriber);
+      expect(last().commands).toEqual([['subscribe', 'hexok:broadcast:news']]);
       await bus.stop();
     });
   });
@@ -321,8 +351,8 @@ describe('RedisBroadcast', () => {
       FakeRedis.holdSubscribes = true;
       const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
       await bus.start();
-      const [, subscriber] = lastPair();
       const first = track(bus.subscribe(news, () => {}));
+      const subscriber = last();
       const second = track(bus.subscribe(news, () => {}));
       await tick();
       expect(second.settled).toBe(false);
@@ -338,11 +368,11 @@ describe('RedisBroadcast', () => {
       FakeRedis.holdSubscribes = true;
       const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
       await bus.start();
-      const [, subscriber] = lastPair();
       const seen: unknown[] = [];
       const first = bus.subscribe(news, (message) => {
         seen.push(message.payload);
       });
+      const subscriber = last();
       const second = bus.subscribe(news, (message) => {
         seen.push(message.payload);
       });
@@ -366,9 +396,9 @@ describe('RedisBroadcast', () => {
       FakeRedis.holdSubscribes = true;
       const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
       await bus.start();
-      const [, subscriber] = lastPair();
       const handler = () => {};
       const first = bus.subscribe(news, handler);
+      const subscriber = last();
       await bus.unsubscribe(news, handler);
       const seen: unknown[] = [];
       const second = bus.subscribe(news, (message) => {
@@ -385,6 +415,67 @@ describe('RedisBroadcast', () => {
       await bus.publish(news, { n: 2 });
       expect(seen).toEqual([{ n: 2 }]);
       await bus.stop();
+    });
+  });
+
+  describe('a subscriber that is not ready', () => {
+    const wire = 'hexok:broadcast:news';
+
+    afterEach(() => {
+      FakeRedis.readyOnOpen = true;
+    });
+
+    async function startedBus() {
+      const bus = new RedisBroadcast({ redis: 'redis://127.0.0.1:6379' });
+      await bus.start();
+      FakeRedis.readyOnOpen = false;
+      return bus;
+    }
+
+    it('sends nothing until it is ready, then sends in call order', async () => {
+      const bus = await startedBus();
+      const handler = () => {};
+      const first = track(bus.subscribe(news, handler));
+      const subscriber = last();
+      const unsubscribing = track(bus.unsubscribe(news, handler));
+      const second = track(bus.subscribe(news, () => {}));
+      await tick();
+      expect(subscriber.commands).toEqual([]);
+      expect(first.settled).toBe(false);
+      subscriber.emit('ready');
+      await tick();
+      expect(subscriber.commands).toEqual([
+        ['subscribe', wire],
+        ['unsubscribe', wire],
+        ['subscribe', wire],
+      ]);
+      expect(first).toEqual({ settled: true, error: undefined });
+      expect(unsubscribing).toEqual({ settled: true, error: undefined });
+      expect(second).toEqual({ settled: true, error: undefined });
+      await bus.stop();
+    });
+
+    it('rejects subscribe with EndedBeforeReady when it ends first', async () => {
+      const bus = await startedBus();
+      const subscribing = bus.subscribe(news, () => {});
+      last().emit('end');
+      await expect(subscribing).rejects.toMatchObject({
+        code: 'EndedBeforeReady',
+      });
+      await bus.stop();
+    });
+
+    it('is disconnected by stop, and a pending subscribe rejects', async () => {
+      const bus = await startedBus();
+      const subscribing = bus.subscribe(news, () => {});
+      const subscriber = last();
+      await bus.stop();
+      expect(subscriber.disconnects).toBe(1);
+      expect(subscriber.quits).toBe(0);
+      expect(subscriber.commands).toEqual([]);
+      await expect(subscribing).rejects.toMatchObject({
+        code: 'StoppedBeforeReply',
+      });
     });
   });
 
@@ -455,9 +546,8 @@ describe('RedisBroadcast', () => {
         stopTimeoutMs: 300,
       });
       await bus.start();
-      const [publisher, subscriber] = lastPair();
+      last().stalled = true;
       vi.useFakeTimers();
-      for (const redis of [publisher, subscriber]) redis.stalled = true;
       const stopped = track(bus.stop());
       await vi.advanceTimersByTimeAsync(299);
       expect(stopped.settled).toBe(false);
@@ -493,7 +583,7 @@ describe('RedisBroadcast', () => {
           .catch((error: unknown) => error);
         await expect(bus.unsubscribe(news, handler)).resolves.toBeUndefined();
         expect(await subscribing).toMatchObject({ code: 'Starting' });
-        for (const redis of lastPair()) redis.emit('ready');
+        last().emit('ready');
         await starting;
         await bus.stop();
       } finally {
@@ -510,13 +600,12 @@ describe('RedisBroadcast', () => {
         expect(bus.state).toBe('idle');
         const starting = bus.start();
         expect(bus.state).toBe('starting');
-        const [publisher, subscriber] = lastPair();
+        const publisher = last();
         publisher.emit('ready');
-        subscriber.emit('ready');
         await starting;
         expect(bus.state).toBe('ready');
         vi.useFakeTimers();
-        for (const redis of [publisher, subscriber]) redis.stalled = true;
+        publisher.stalled = true;
         const stopped = bus.stop();
         expect(bus.state).toBe('stopping');
         await vi.advanceTimersByTimeAsync(1000);
@@ -535,10 +624,11 @@ describe('RedisBroadcast', () => {
       });
       await bus.start();
       await bus.stop();
+      const opened = FakeRedis.instances.length;
       await expect(bus.subscribe(news, () => {})).rejects.toMatchObject({
         code: 'Stopped',
       });
-      expect(lastPair()[1].commands).toEqual([]);
+      expect(FakeRedis.instances.length).toBe(opened);
     });
 
     it('rejects publish and subscribe with Starting while start is pending', async () => {
@@ -552,7 +642,7 @@ describe('RedisBroadcast', () => {
         await expect(bus.subscribe(news, () => {})).rejects.toMatchObject({
           code: 'Starting',
         });
-        for (const redis of lastPair()) redis.emit('ready');
+        last().emit('ready');
         await starting;
         await bus.stop();
       } finally {

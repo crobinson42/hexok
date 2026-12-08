@@ -30,7 +30,9 @@ await bus.stop();
 
 ## Lifecycle
 
-`start()` opens a publisher and a subscriber connection and resolves once both are ready. It connects a client made with `lazyConnect`. A `start()` during a pending start joins it. A `start()` after `stop()` or a failed start opens new connections.
+`start()` opens the publisher connection and resolves once it is ready. It connects a client made with `lazyConnect`. A `start()` during a pending start joins it. A `start()` after `stop()` or a failed start opens a new connection.
+
+The first `subscribe()` after `start()` opens the subscriber connection, so a process that only publishes holds one connection. `SUBSCRIBE` and `UNSUBSCRIBE` wait for the subscriber to be ready and reach Redis in call order. `startTimeoutMs` does not cover the subscriber.
 
 `state` is `ready` from `start()` until `stop()`, even while Redis is down. It says whether the adapter accepts calls, not whether Redis answers. Use it to gate traffic during startup and shutdown, not as a Redis health check.
 
@@ -39,7 +41,7 @@ await bus.stop();
 1. It rejects a pending `start()` with `Stopped`. New `publish()` and `subscribe()` calls reject with `Stopped`. It drops every handler, so subscribe again after the next `start()`.
 2. It waits for in-flight `publish()`, `subscribe()`, and `unsubscribe()` commands. It sends no `UNSUBSCRIBE`, because `QUIT` ends the subscriptions.
 3. A `publish()` or `subscribe()` still pending rejects with `StoppedBeforeReply`. An `unsubscribe()` still pending resolves.
-4. It sends `QUIT` on the subscriber and the publisher together. It disconnects a connection that is not ready, or whose `QUIT` does not settle in the time left.
+4. It sends `QUIT` on the publisher and on the subscriber, when one is open, together. It disconnects a connection that is not ready, or whose `QUIT` does not settle in the time left.
 
 `stop()` does not wait for running handlers. A handler already called can finish after `stop()` resolves.
 
@@ -53,8 +55,8 @@ await bus.stop();
 | `Starting` | `publish()` or `subscribe()` while `start()` is pending. |
 | `Stopped` | `publish()` or `subscribe()` during or after `stop()`. A `start()` that `stop()` cancelled. |
 | `StoppedBeforeReply` | `stop()` stopped waiting before Redis replied to `publish()` or `subscribe()`. Redis may or may not have run it. |
-| `StartTimeout` | A connection was not ready within `startTimeoutMs`. |
-| `EndedBeforeReady` | A connection ended before it was ready, such as when `retryStrategy` gives up. |
+| `StartTimeout` | The publisher was not ready within `startTimeoutMs`. |
+| `EndedBeforeReady` | The publisher ended before it was ready, such as when `retryStrategy` gives up. `subscribe()` rejects with it when the subscriber does. |
 
 A command that Redis rejects passes on the Redis error. Its arguments, such as the payload, are redacted in `command.args` and cut from the message.
 
@@ -77,10 +79,11 @@ Errors returned to the caller are not logged. This adapter runs no background co
 
 ## When Redis is down
 
-- During `start()`, ioredis retries and each failed attempt is logged. `start()` keeps waiting, so an app can boot before Redis is up. Set `startTimeoutMs` to fail instead. `start()` rejects with `EndedBeforeReady` when ioredis stops reconnecting. It then closes both connections, and a later `start()` tries again.
+- During `start()`, ioredis retries and each failed attempt is logged. `start()` keeps waiting, so an app can boot before Redis is up. Set `startTimeoutMs` to fail instead. `start()` rejects with `EndedBeforeReady` when ioredis stops reconnecting. It then closes the connection, and a later `start()` tries again.
+- A `subscribe()` while the subscriber connects waits, the same way. It rejects with `EndedBeforeReady` when ioredis stops reconnecting, and later calls fail until `stop()` and `start()`.
 - If `retryStrategy` gives up after `start()`, the connection ends and is logged at `error`. `state` stays `ready` and commands fail until `stop()` and `start()`. The default `retryStrategy` never gives up.
 - During an outage, ioredis holds `publish()`, `subscribe()`, and `unsubscribe()` in its offline queue until Redis returns. On `stop()`, a `publish()` or `subscribe()` queued that way rejects with `StoppedBeforeReply`, and an `unsubscribe()` resolves.
-- With `enableOfflineQueue: false` in the `redis` options, a command during an outage fails at once instead. `subscribe()` right after `start()` still works, because `start()` waits for both connections.
+- With `enableOfflineQueue: false` in the `redis` options, a command during an outage fails at once instead. `subscribe()` right after `start()` still works, because it waits for the new subscriber to be ready.
 - ioredis subscribes again after it reconnects. Messages published while the subscriber was disconnected are lost.
 - A Redis that accepts connections and does not answer never replies to `QUIT`. The connection is disconnected when `stopTimeoutMs` runs out.
 - After `stop()` resolves, ioredis can hold a half-closed socket to an unreachable Redis for its `disconnectTimeout`. That is 2 seconds by default, and it can keep the process alive. Set `disconnectTimeout` in the `redis` options to shorten it.
@@ -106,7 +109,7 @@ An integration test runs this line as a real user and fails if `ACL LOG` records
 
 | Option | Default | Why |
 | --- | --- | --- |
-| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Both connections use it. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
+| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. The publisher and the subscriber use it. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
 | `stopTimeoutMs` | `1000` | The total time `stop()` may take. Pub/sub holds no state to drain, so stop only needs time for `QUIT`. |
 | `startTimeoutMs` | unset | Unset, `start()` waits for Redis. Set it under an orchestrator, so `start()` rejects with `StartTimeout` and the process restarts. |
 | `channelPrefix` | `'hexok:broadcast:'` | Redis pub/sub ignores the DB index, so the prefix keeps apps that share a Redis apart. |

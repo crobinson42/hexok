@@ -198,6 +198,80 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     await waitFor(async () => (await connections()) === 0);
   });
 
+  it.each([
+    ['every connection drops', async (proxy: RedisProxy) => proxy.drop()],
+    [
+      'Redis refuses and drops, then comes back',
+      async (proxy: RedisProxy) => {
+        await proxy.refuse();
+        proxy.drop();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await proxy.restore();
+      },
+    ],
+  ])(
+    'the doorbell resumes when %s, without waiting for the fallback read',
+    async (_name, outage) => {
+      const proxy = await RedisProxy.start();
+      proxies.push(proxy);
+      const blockMs = 200;
+      const errors: unknown[] = [];
+      const queue = new RedisQueue({
+        redis: { host: proxy.host, port: proxy.port },
+        keyPrefix: newPrefix(),
+        blockMs,
+        // The fallback read runs every 30 s, so a delivery within the test's limit came through the doorbell.
+        visibilityMs: 60_000,
+        stopTimeoutMs: 1000,
+        logger: {
+          debug() {},
+          info() {},
+          warn() {},
+          error: (error) => errors.push(error),
+        },
+      });
+      queues.push(queue);
+      await queue.start();
+      const seen = new Map<string, number>();
+      const subs = [
+        ['a', 'g1'],
+        ['a', 'g2'],
+        ['b', 'g1'],
+      ] as const;
+      for (const [topic, group] of subs) {
+        await subscribe(queue, topic, {
+          consumerGroup: group,
+          handler: async (message) => {
+            seen.set(
+              `${topic}:${group}:${String(message.payload)}`,
+              Date.now(),
+            );
+          },
+        });
+      }
+      // The commands connection and the doorbell.
+      await waitFor(() => proxy.connections === 2);
+      await outage(proxy);
+      await waitFor(() => proxy.connections === 2);
+      for (const n of [1, 2]) {
+        const sent = Date.now();
+        await queue.publish('a', n);
+        await queue.publish('b', n);
+        const keys = subs.map(([topic, group]) => `${topic}:${group}:${n}`);
+        await waitFor(() => keys.every((key) => seen.has(key)));
+        for (const key of keys) {
+          expect(
+            (seen.get(key) ?? Number.POSITIVE_INFINITY) - sent,
+          ).toBeLessThan(3 * blockMs);
+        }
+      }
+      // Only connection errors from the outage, never a failed read.
+      for (const error of errors) {
+        expect(String(error)).not.toMatch(/XREAD|XREADGROUP/);
+      }
+    },
+  );
+
   it('a topic subscribed while the doorbell blocks gets an entry published right after', async () => {
     const url = process.env.REDIS_URL ?? '';
     const prefix = newPrefix();

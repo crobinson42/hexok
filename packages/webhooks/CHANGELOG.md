@@ -1,5 +1,11 @@
 # @hexok/webhooks
 
+## 0.1.2
+
+### Patch Changes
+
+- [#75](https://github.com/crobinson42/hexok/pull/75) [`0f9e7f0`](https://github.com/crobinson42/hexok/commit/0f9e7f01626a134e34fdcb5c912f62cf05231286) Thanks [@crobinson42](https://github.com/crobinson42)! - Update package dependencies and peer dependency ranges.
+
 ## 0.1.1
 
 ### Patch Changes

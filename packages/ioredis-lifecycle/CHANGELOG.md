@@ -1,5 +1,11 @@
 # @hexok/ioredis-lifecycle
 
+## 1.2.1
+
+### Patch Changes
+
+- [#75](https://github.com/crobinson42/hexok/pull/75) [`0bc84de`](https://github.com/crobinson42/hexok/commit/0bc84de92c54d88451e41005b8f0b51abca984a3) Thanks [@crobinson42](https://github.com/crobinson42)! - Document and test the ioredis 6.1 behavior that ends reconnecting clients when they are disconnected.
+
 ## 1.2.0
 
 ### Minor Changes

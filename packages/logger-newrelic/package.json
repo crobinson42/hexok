@@ -1,6 +1,6 @@
 {
   "name": "@hexok/logger-newrelic",
-  "version": "0.1.1",
+  "version": "1.0.0",
   "description": "New Relic noticeError shipper for the hexok Logger port.",
   "type": "module",
   "license": "MIT",

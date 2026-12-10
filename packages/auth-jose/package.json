@@ -1,6 +1,6 @@
 {
   "name": "@hexok/auth-jose",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Signed session tokens on jose for the @hexok/auth SessionToken port.",
   "type": "module",
   "license": "MIT",

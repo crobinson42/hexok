@@ -1,6 +1,6 @@
 {
   "name": "@hexok/sms-twilio",
-  "version": "0.2.2",
+  "version": "1.0.0",
   "description": "Twilio adapter for the hexok SmsSender port.",
   "type": "module",
   "license": "MIT",

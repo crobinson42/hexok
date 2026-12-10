@@ -45,7 +45,7 @@
     "hexok": "^2.2.3"
   },
   "peerDependencies": {
-    "twilio": "^5 || ^6"
+    "twilio": "^6"
   },
   "peerDependenciesMeta": {
     "twilio": {
@@ -53,6 +53,6 @@
     }
   },
   "devDependencies": {
-    "twilio": "^6.2.0"
+    "twilio": "^6.4.0"
   }
 }

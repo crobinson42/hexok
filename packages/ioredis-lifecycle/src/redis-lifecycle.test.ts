@@ -11,7 +11,7 @@ import {
 
 type Status = 'wait' | 'connecting' | 'ready' | 'reconnecting' | 'end';
 
-/** Mimics the parts of ioredis the lifecycle uses, including `disconnect()` on a reconnecting client never ending it. */
+/** Mimics the parts of ioredis the lifecycle uses, including `disconnect()` ending a reconnecting client. */
 class FakeRedis extends EventEmitter {
   status: Status;
   connects = 0;
@@ -55,7 +55,6 @@ class FakeRedis extends EventEmitter {
 
   disconnect(): void {
     this.disconnects += 1;
-    if (this.status === 'reconnecting') return;
     this.end();
   }
 
@@ -819,14 +818,14 @@ describe('stop', () => {
     const { lifecycle, fake } = await started({ stopTimeoutMs: 500 });
     fake.status = 'reconnecting';
     await lifecycle.stop();
-    expect(fake.status).toBe('reconnecting');
+    expect(fake.status).toBe('end');
     expect(lifecycle.state).toBe('stopped');
   });
 
   it('guarded commands queued during an outage reject with StoppedBeforeReply on stop', async () => {
     const { lifecycle, fake } = await started({ stopTimeoutMs: 300 });
     fake.status = 'reconnecting';
-    // ioredis never settles these after disconnect() on a reconnecting client.
+    // ioredis rejects these when disconnect() ends a reconnecting client; the lifecycle guard still guarantees its own error.
     const queued = [1, 2, 3].map(() =>
       caught(lifecycle.run('publish', () => fake.command().promise)),
     );

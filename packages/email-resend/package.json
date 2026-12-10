@@ -46,7 +46,7 @@
   "dependencies": {
     "@hexok/email": "^0.3.2",
     "hexok": "^2.2.3",
-    "p-retry": "^8.0.1"
+    "p-retry": "^9.0.0"
   },
   "peerDependencies": {
     "resend": "^6.10.0"
@@ -57,6 +57,6 @@
     }
   },
   "devDependencies": {
-    "resend": "^6.10.0"
+    "resend": "^6.43.1"
   }
 }

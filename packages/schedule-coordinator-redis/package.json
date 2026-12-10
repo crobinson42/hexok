@@ -43,7 +43,7 @@
   "dependencies": {
     "@hexok/ioredis-lifecycle": "^1.2.0",
     "@hexok/schedule-coordinator": "^0.1.0",
-    "cron": "^4.3.4",
+    "cron": "^4.4.2",
     "hexok": "^2.2.3",
     "ioredis": "^6"
   },

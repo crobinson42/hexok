@@ -45,7 +45,7 @@
     "hexok": "^2.2.3"
   },
   "peerDependencies": {
-    "mailgun.js": "^12 || ^13 || ^14"
+    "mailgun.js": "^14"
   },
   "peerDependenciesMeta": {
     "mailgun.js": {
@@ -53,6 +53,6 @@
     }
   },
   "devDependencies": {
-    "mailgun.js": "^14.1.0"
+    "mailgun.js": "^14.1.2"
   }
 }

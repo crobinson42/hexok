@@ -47,6 +47,6 @@
     "typebox": "^1.0.0"
   },
   "devDependencies": {
-    "typebox": "^1.1.24"
+    "typebox": "^1.4.9"
   }
 }

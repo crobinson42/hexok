@@ -49,6 +49,6 @@
     "@hexok/queue-redis": "^3.0.0",
     "@hexok/test-redis": "0.0.0",
     "ioredis": "^6",
-    "zod": "^4.1.5"
+    "zod": "^4.6.7"
   }
 }

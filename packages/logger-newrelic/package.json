@@ -45,7 +45,7 @@
     "hexok": "^2.2.3"
   },
   "peerDependencies": {
-    "newrelic": ">=12"
+    "newrelic": ">=14"
   },
   "peerDependenciesMeta": {
     "newrelic": {

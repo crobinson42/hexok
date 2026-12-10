@@ -64,18 +64,18 @@
     "@hexok/sms": "*",
     "@hexok/sms-twilio": "*",
     "@hexok/webhooks": "*",
-    "@ts-pf/contract": "^0.2.2",
-    "@ts-pf/protocol": "^0.2.1",
-    "@ts-pf/server": "^0.4.2",
-    "@ts-pf/server-http": "^0.3.2",
+    "@ts-pf/contract": "^1.4.0",
+    "@ts-pf/protocol": "^1.4.0",
+    "@ts-pf/server": "^1.4.0",
+    "@ts-pf/server-http": "^1.4.0",
     "hexok": "*",
-    "jose": "^6.2.17",
-    "redis": "^6.3.0",
-    "srvx": "^1.0.7",
-    "zod": "^4.1.5"
+    "jose": "^6.3.1",
+    "redis": "^6.4.0",
+    "srvx": "^1.0.9",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@ts-pf/client": "^0.2.2",
-    "@ts-pf/client-http": "^0.2.2"
+    "@ts-pf/client": "^1.4.0",
+    "@ts-pf/client-http": "^1.4.0"
   }
 }

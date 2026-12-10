@@ -45,7 +45,7 @@
     "hexok": "^2.2.3"
   },
   "peerDependencies": {
-    "@sentry/node": ">=8"
+    "@sentry/node": ">=11"
   },
   "peerDependenciesMeta": {
     "@sentry/node": {

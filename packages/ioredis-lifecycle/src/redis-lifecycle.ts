@@ -168,7 +168,7 @@ export class RedisLifecycle<
 
   /**
    * Disconnects an attached client now and forgets it. It sends no `QUIT`.
-   * A guarded command on that client may never settle if the client was reconnecting, so pass that command a `signal` and abort it first.
+   * Pass commands on that client a `signal` when they must end independently of the Redis connection.
    */
   detach(client: Redis): void {
     this.#session?.connections.delete(client);

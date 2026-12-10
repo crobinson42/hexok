@@ -33,7 +33,7 @@ class FakeRedis extends EventEmitter {
   heldCreate: Pending | undefined;
   /** Commands never settle, as on a socket that stopped answering. */
   stalled = false;
-  /** A reconnecting client: commands sit in the offline queue and `disconnect` does not flush them. */
+  /** A reconnecting client: commands sit in the offline queue until the test ends the outage. */
   offline = false;
   status = FakeRedis.initialStatus;
 

@@ -150,8 +150,8 @@ describe.skipIf(!process.env.REDIS_URL)('RedisLifecycle integration', () => {
     proxy.drop();
     await until(() => client.status === 'reconnecting');
     expect(await timed(made.stop())).toBeLessThan(100);
-    // ioredis never emits `end` here, which is why a readiness wait must be cancellable.
-    expect(client.status).toBe('reconnecting');
+    // ioredis ends a reconnecting client when disconnect() is called.
+    expect(client.status).toBe('end');
   });
 
   it('guarded commands queued during an outage reject with StoppedBeforeReply on stop', async () => {

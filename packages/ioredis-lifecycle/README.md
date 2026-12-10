@@ -118,7 +118,7 @@ Adapters follow four rules in their own logs:
 - During `start()`, ioredis retries with its `retryStrategy`, and each failed attempt is logged. Without `startTimeoutMs`, `start()` waits until Redis returns. An app that boots before Redis then waits for it.
 - If `retryStrategy` gives up after `start()`, the connection ends and is logged at `error`. `state` stays `ready` and commands fail until `stop()` and `start()`. The default `retryStrategy` never gives up.
 - During an outage, ioredis holds commands in its offline queue. `openRedis` sets `maxRetriesPerRequest: null`, so they wait for Redis instead of failing after 20 attempts.
-- `disconnect()` on a reconnecting client does not end it and does not flush its offline queue. ioredis would never settle those commands. The guard rejects them with `StoppedBeforeReply` when `stop()` stops waiting.
+- `disconnect()` ends a reconnecting client and rejects its offline-queued commands. The guard still rejects commands that remain pending when `stop()` stops waiting with `StoppedBeforeReply`.
 - A Redis that accepts connections and does not answer never replies to `QUIT`. The `QUIT` gets only the time left, and then the client is disconnected.
 - After `stop()` resolves, ioredis can hold a half-closed socket to an unanswering Redis for `disconnectTimeout`. That is 2 seconds by default. Set `disconnectTimeout` in the redis options to let the process exit sooner.
 

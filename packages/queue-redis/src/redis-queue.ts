@@ -893,7 +893,7 @@ export class RedisQueue extends Adapter(Queue) {
       if (topics.length === 0) return;
       let rows: StreamRead[] | null;
       try {
-        // The signal ends a read on a reconnecting client, which never settles, even after disconnect.
+        // The signal ends a read that can remain pending during a reconnecting outage.
         rows = await this.#lifecycle.run(
           'subscribe',
           () =>

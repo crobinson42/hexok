@@ -1,5 +1,11 @@
 # @hexok/auth-redis
 
+## 0.2.2
+
+### Patch Changes
+
+- [`e11281f`](https://github.com/crobinson42/hexok/commit/e11281f8f358ce16441f6fd36180b9463470c12a) Thanks [@crobinson42](https://github.com/crobinson42)! - The README says that with AOF on, the `default` user needs command and key rules, even when it is off. Redis checks each `MULTI`/`EXEC` in the AOF against that user on restart. Without the rules it drops every session `open` since the last rewrite.
+
 ## 0.2.1
 
 ### Patch Changes

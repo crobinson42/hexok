@@ -227,6 +227,18 @@ A process with one role can drop the rest. `maintain()` is the only user of `+sc
 
 An integration test runs this line as a real user and fails if `ACL LOG` records a refusal.
 
+### AOF and the default user
+
+With AOF on, Redis writes a script that makes more than one write as a `MULTI`/`EXEC` block. When Redis loads the AOF on restart, it checks each `EXEC` against the rules of the `default` user, even when that user is `off`. The promote script (`XADD` and `ZREM`) and the retry script (`XACK` and `ZADD`) make more than one write. If `default` lacks the rules, Redis drops their writes since the last AOF rewrite. A promoted entry returns to its delayed set and is promoted again, so a handler can receive it twice. A retried entry loses its replacement, stays pending, and is delivered again after `visibilityMs`. Redis logs each dropped block at startup with `NOPERM ACLs rules changed between the moment the transaction was accumulated and the EXEC call`.
+
+Give `default` the rules and keep it off:
+
+```text
+user default off ~* &* +@all
+```
+
+An `off` user cannot log in, so the rules grant no connection any access.
+
 ## Sensitive messages
 
 `publish(topic, payload, { sensitive: true })` adds a `sensitive` field to the entry. Other entries are unchanged. The handler still gets the payload. `sensitive` covers quarantine and the queue's own errors and logs. It does not encrypt the payload or remove it from Redis:

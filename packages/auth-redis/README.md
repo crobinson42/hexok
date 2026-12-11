@@ -74,3 +74,15 @@ The key pattern follows `keyPrefix`. `open` and `resolve` are scripts, and scrip
 - Add `+select` when the URL names a database, and `+client|setname` when `connectionName` is set.
 
 An integration test runs this line as a real user and fails if `ACL LOG` records a refusal.
+
+### AOF and the default user
+
+With AOF on, Redis writes a script that makes more than one write as a `MULTI`/`EXEC` block. When Redis loads the AOF on restart, it checks each `EXEC` against the rules of the `default` user, even when that user is `off`. `open` makes two writes. If `default` lacks the rules, Redis drops every `open` since the last AOF rewrite, and those sessions read as `ended`. Redis logs each dropped block at startup with `NOPERM ACLs rules changed between the moment the transaction was accumulated and the EXEC call`.
+
+Give `default` the rules and keep it off:
+
+```text
+user default off ~* &* +@all
+```
+
+An `off` user cannot log in, so the rules grant no connection any access.

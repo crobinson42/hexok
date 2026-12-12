@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { generateSecret, sign, verify, webhookId } from './signing.js';
 
@@ -12,6 +13,40 @@ describe('sign', () => {
     expect(sign({ secret, id, timestamp, body })).toBe(
       'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=',
     );
+  });
+});
+
+describe('a secret that decodes to no key', () => {
+  const empty = ['', 'whsec_', 'whsec_!!!!'];
+  const forged = `v1,${createHmac('sha256', Buffer.alloc(0))
+    .update(`${id}.${timestamp}.${body}`)
+    .digest('base64')}`;
+  const input = { id, timestamp: String(timestamp), body, now: at };
+
+  it('cannot sign', () => {
+    for (const secretWithNoKey of empty) {
+      expect(() =>
+        sign({ secret: secretWithNoKey, id, timestamp, body }),
+      ).toThrow('webhooks: the secret decodes to an empty key');
+    }
+  });
+
+  it('does not verify a signature forged with an empty key', () => {
+    for (const secretWithNoKey of empty) {
+      expect(
+        verify({ ...input, secrets: [secretWithNoKey], signature: forged }),
+      ).toBe(false);
+    }
+  });
+
+  it('leaves the other secrets working', () => {
+    expect(
+      verify({
+        ...input,
+        secrets: ['whsec_', secret],
+        signature: sign({ secret, id, timestamp, body }),
+      }),
+    ).toBe(true);
   });
 });
 

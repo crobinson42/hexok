@@ -16,7 +16,7 @@ import {
   type WebhookResolver,
   type WebhookResult,
 } from './http.js';
-import { sign, webhookId } from './signing.js';
+import { hasKey, sign, webhookId } from './signing.js';
 
 export interface WebhookEndpoint {
   readonly id: string;
@@ -277,6 +277,12 @@ function pushbackMs(pushbacks: number, random: number): number {
 }
 
 /** Our own failures back off from 30 s, doubling to 5 min. */
+function emptyKeyError(endpointId: string): Error {
+  return new Error(
+    `webhooks: endpoint ${endpointId} has a secret that decodes to an empty key`,
+  );
+}
+
 function ownBackoffMs(failures: number): number {
   return Math.min(30_000 * 2 ** failures, 300_000);
 }
@@ -514,15 +520,22 @@ export class Webhooks<E extends WebhookEvent> {
 
   /**
    * Sends the event once, now, to this endpoint, with the same checks. No queue, retries, or hooks.
-   * An endpoint with no secrets is not sent to, and the result is `cancelled`.
+   * An endpoint with no secrets, or none that decodes to a key, is not sent to, and the result is `cancelled`.
    */
   async sendTest(input: WebhookTest<E>): Promise<WebhookResult> {
     const timestamp = this.#now().toISOString();
     const { data } = this.#prepare(input.event, timestamp);
     if (input.endpoint.secrets.length === 0) return CANCELLED;
+    const secrets = input.endpoint.secrets.filter(hasKey);
+    if (secrets.length < input.endpoint.secrets.length) {
+      this.#logger.error(emptyKeyError(input.endpoint.id), {
+        endpointId: input.endpoint.id,
+      });
+    }
+    if (secrets.length === 0) return CANCELLED;
     const id = webhookId(input.endpoint.id, randomUUID());
     const body = bodyOf(input.event.token, timestamp, data);
-    return (await this.#send(input.endpoint, id, body)).result;
+    return (await this.#send({ ...input.endpoint, secrets }, id, body)).result;
   }
 
   /** The event's catalog key and JSON form, checked against its schema and the size cap. */
@@ -670,11 +683,19 @@ export class Webhooks<E extends WebhookEvent> {
       );
       return 'ack';
     }
+    const secrets = endpoint.secrets.filter(hasKey);
+    // A secret with no key is a mistake in the store. The delivery waits for the fix instead of being dropped.
+    if (secrets.length === 0) {
+      return this.#ownFailure(entry, emptyKeyError(entry.endpointId));
+    }
+    if (secrets.length < endpoint.secrets.length) {
+      this.#logger.error(emptyKeyError(entry.endpointId), fields);
+    }
     await this.#hook('onWebhookCall', call, fields, (withSignal) =>
       this.#hooks.onWebhookCall?.(withSignal),
     );
     const outcome = await this.#send(
-      endpoint,
+      { ...endpoint, secrets },
       call.webhookId,
       bodyOf(event.token, entry.timestamp, entry.data),
     );

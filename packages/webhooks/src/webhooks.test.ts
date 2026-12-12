@@ -828,6 +828,52 @@ describe('Webhooks delivery', () => {
     expect(server.received).toEqual([]);
   });
 
+  it('an endpoint with only empty keys is not sent to, and the delivery waits', async () => {
+    const server = await endpointServer();
+    const calls: string[] = [];
+    const ctx = await setup({
+      url: server.url,
+      hooks: {
+        onWebhookCall: () => void calls.push('call'),
+        onWebhookFailure: () => void calls.push('failure'),
+      },
+    });
+    const row = ctx.endpoints.rows.get('ep_1');
+    if (!row) throw new Error('missing endpoint');
+    ctx.endpoints.rows.set('ep_1', { ...row, secrets: ['whsec_'] });
+    const [delivery] = await fannedOut(ctx);
+    expect(await ctx.queue.run(delivery)).toMatchObject({
+      retryInMs: 30_000,
+      payload: { attempt: 1, failures: 1 },
+    });
+    expect(calls).toEqual([]);
+    expect(ctx.logger.errors.map((error) => error.message)).toEqual([
+      'webhooks: endpoint ep_1 has a secret that decodes to an empty key',
+    ]);
+    expect(
+      await ctx.webhooks.sendTest({
+        endpoint: { id: 'ep_1', url: server.url, secrets: ['whsec_'] },
+        event: report(),
+      }),
+    ).toEqual({ error: 'cancelled', durationMs: 0, responseBody: '' });
+    expect(server.received).toEqual([]);
+  });
+
+  it('signs with the secrets that have a key and logs the one that does not', async () => {
+    const server = await endpointServer();
+    const ctx = await setup({ url: server.url });
+    const row = ctx.endpoints.rows.get('ep_1');
+    if (!row) throw new Error('missing endpoint');
+    ctx.endpoints.rows.set('ep_1', { ...row, secrets: ['whsec_', secret] });
+    const [delivery] = await fannedOut(ctx);
+    expect(await ctx.queue.run(delivery)).toBe('ack');
+    expect(server.received[0]?.verified).toBe(true);
+    expect(server.received[0]?.headers['webhook-signature']).not.toContain(' ');
+    expect(ctx.logger.errors.map((error) => error.message)).toEqual([
+      'webhooks: endpoint ep_1 has a secret that decodes to an empty key',
+    ]);
+  });
+
   it('get() returning null sends nothing and reports cancelled', async () => {
     const server = await endpointServer();
     const calls: string[] = [];

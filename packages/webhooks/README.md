@@ -42,7 +42,7 @@ class MongoWebhookEndpoints extends Adapter(WebhookEndpoints) {
 }
 ```
 
-A `WebhookEndpoint` is `{ id, url, secrets, retry? }`. `secrets` holds `whsec_` secrets, newest first. Return two during a rotation window, and each request carries a signature for each. An endpoint with no secrets is not sent to. See [Hooks](#hooks).
+A `WebhookEndpoint` is `{ id, url, secrets, retry? }`. `secrets` holds `whsec_` secrets, newest first. Return two during a rotation window, and each request carries a signature for each. An endpoint with no secrets is not sent to. A secret that decodes to an empty key, such as `whsec_` alone, is never signed with, and each use logs an error. When an endpoint has no other secret, its delivery is retried with backoff until the secret is fixed, and no attempt is counted. See [Hooks](#hooks).
 
 `retry` is `{ schedule?, maxAttempts? }`, the endpoint's own retry policy, such as a longer window for one plan. A field left out uses the config. A `schedule` without `maxAttempts` gives its length plus one attempts. `get` returns it before every attempt, so a change applies to the next attempt. A policy that cannot work, such as `maxAttempts: 0`, is logged and the config's is used.
 
@@ -142,7 +142,7 @@ const result = await webhooks.sendTest({ endpoint, event: new ReportSubmitted(sa
 
 - `checkUrl` runs the sender's URL check: the scheme, then every address the host resolves to. It throws `WebhookError.UnsafeUrl` with `data.reason` of `invalid`, `scheme`, `blocked`, or `unresolved`. The sender checks again at connect time, so a host that later resolves to a private address still fails.
 - `generateSecret` returns `whsec_` and 32 random bytes in base64.
-- `sendTest` sends the event once, now, to the endpoint passed in, with the same checks. It uses no queue, no retries, and no hooks, and resolves the `WebhookResult`. Its `webhook-id` is random, so a receiver never dedupes a test against a real event. An endpoint with no secrets is not sent to, and the result is `cancelled`.
+- `sendTest` sends the event once, now, to the endpoint passed in, with the same checks. It uses no queue, no retries, and no hooks, and resolves the `WebhookResult`. Its `webhook-id` is random, so a receiver never dedupes a test against a real event. An endpoint with no secrets, or only secrets that decode to an empty key, is not sent to, and the result is `cancelled`.
 
 ## Guarantees
 
@@ -213,8 +213,8 @@ const valid = verify({
 });
 ```
 
-- `sign` returns `v1,` and the base64 HMAC-SHA256 of `<id>.<timestamp>.<body>`, keyed with the base64 part of the `whsec_` secret. `timestamp` is whole seconds.
-- `verify` accepts a header of space-separated signatures and a list of secrets. One match is enough. It checks lengths before `timingSafeEqual`. It returns false for a malformed header, a malformed timestamp, or a timestamp further from now than `toleranceMs`, 5 minutes by default. A `toleranceMs` that is not a number zero or more returns false.
+- `sign` returns `v1,` and the base64 HMAC-SHA256 of `<id>.<timestamp>.<body>`, keyed with the base64 part of the `whsec_` secret. `timestamp` is whole seconds. It throws for a secret that decodes to an empty key.
+- `verify` accepts a header of space-separated signatures and a list of secrets. One match is enough. It checks lengths before `timingSafeEqual`. It returns false for a malformed header, a malformed timestamp, or a timestamp further from now than `toleranceMs`, 5 minutes by default. A `toleranceMs` that is not a number zero or more returns false. A secret that decodes to an empty key matches nothing. Secret length is not checked.
 - `webhookId(organizationId, eventId)` is the id `publish` uses. It never holds a dot.
 
 ## Configuration

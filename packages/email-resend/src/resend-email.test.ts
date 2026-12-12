@@ -518,6 +518,52 @@ describe('ResendEmailSender', () => {
     }
   });
 
+  it('retries a concurrent idempotent request and returns the stored answer', async () => {
+    let calls = 0;
+    const client: ResendLike = {
+      emails: {
+        async send() {
+          calls += 1;
+          if (calls === 1) {
+            return failing(409, 'concurrent_idempotent_requests').emails.send(
+              {} as never,
+            );
+          }
+          return { data: { id: 'email_1' }, error: null };
+        },
+      },
+    };
+    const sender = new ResendEmailSender({ client, retry: noWait });
+    await expect(
+      sender.send({ ...base, idempotencyKey: 'key_1' }),
+    ).resolves.toEqual({ id: 'email_1' });
+    expect(calls).toBe(2);
+  });
+
+  it('reports Unavailable when the concurrent request outlasts the retries', async () => {
+    const sender = new ResendEmailSender({
+      client: failing(409, 'concurrent_idempotent_requests'),
+      retry: noWait,
+    });
+    await expect(sender.send(base)).rejects.toMatchObject({
+      code: 'Unavailable',
+    });
+  });
+
+  it('rejects a key reused with another payload and says why', async () => {
+    const sender = new ResendEmailSender({
+      client: failing(409, 'invalid_idempotent_request'),
+      retry: noWait,
+    });
+    for (const message of [base, secret]) {
+      await expect(sender.send(message)).rejects.toMatchObject({
+        code: 'Rejected',
+        message:
+          'Email idempotency key was already used with a different payload',
+      });
+    }
+  });
+
   it('exposes provider text only for a message that is not sensitive', async () => {
     const sender = new ResendEmailSender({
       client: failing(422, 'validation_error'),

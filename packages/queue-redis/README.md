@@ -22,7 +22,7 @@ await queue.stop();
 
 ## Guarantees
 
-Delivery is at least once. A message can reach a handler more than once, so make handlers idempotent.
+Delivery is at least once while the entry is in the stream. A message can reach a handler more than once, so make handlers idempotent. Trimming can remove an entry that no group has read, and that message is lost. See [Trimming](#trimming).
 
 - An entry is acked with `XACK` only after its handler returns `'ack'`, `'drop'`, or nothing.
 - An entry whose handler throws or returns `'retry'` stays pending, until `deliveries` reaches `maxDeliveries`. A thrown error follows the subscription's `onError`, which defaults to `'retry'`. `'ack'`, `void`, and `'drop'` still acknowledge on the last delivery. A retry at the ceiling is acknowledged. It is not a handler `'drop'`.
@@ -74,6 +74,8 @@ A handler may return `{ retryInMs, payload? }`. One script acks the entry and ad
 - A `retryInMs` that is not a finite number, zero or more, or a `payload` that fails to encode, counts as a handler throw and follows `onError`.
 - Once `stop()` or `unsubscribe()` stops waiting, a handler that returns a retry result runs no script. Its entry stays pending for another consumer.
 - A failed script is logged. The entry stays pending and is delivered again after `visibilityMs`.
+
+### Trimming
 
 Trimming can lose entries. `XADD` trims with `MAXLEN ~` only. Age trim is a separate `XTRIM MINID` after each publish and every minute, on the topics this instance published to. Both may delete entries that are pending or not yet delivered. Both are approximate (`~`). Redis removes whole nodes of entries, and an old entry that shares a node with a newer one stays. A quiet stream can keep entries well past `retentionMs`. `maintain({ retentionMs })` trims the same way.
 

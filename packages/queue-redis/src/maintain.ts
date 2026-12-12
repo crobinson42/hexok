@@ -8,6 +8,7 @@ import {
 } from './scripts.js';
 
 export interface RedisQueueMaintainOptions {
+  /** Default true: the report lists what a real run would do, and nothing is written. Pass `false` to apply it. */
   readonly dryRun?: boolean;
   /**
    * Trims each stream in the run to this age. Unset, `maintain()` does not trim.

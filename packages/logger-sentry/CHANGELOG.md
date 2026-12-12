@@ -1,5 +1,11 @@
 # @hexok/logger-sentry
 
+## 1.0.1
+
+### Patch Changes
+
+- [#79](https://github.com/crobinson42/hexok/pull/79) [`7720757`](https://github.com/crobinson42/hexok/commit/7720757b3b24ef95d5894c10779361bc903cd1bf) Thanks [@crobinson42](https://github.com/crobinson42)! - Docs: the `@sentry/node` peer range is `>=11`.
+
 ## 1.0.0
 
 ### Major Changes

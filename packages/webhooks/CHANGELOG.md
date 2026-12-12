@@ -1,5 +1,11 @@
 # @hexok/webhooks
 
+## 0.1.3
+
+### Patch Changes
+
+- [#78](https://github.com/crobinson42/hexok/pull/78) [`f8fa7ee`](https://github.com/crobinson42/hexok/commit/f8fa7ee586438fb1c8e09bd9a9ee022997bebf8e) Thanks [@crobinson42](https://github.com/crobinson42)! - `verify` no longer accepts a signature made with an empty key. A secret that decodes to no bytes, such as `''` or `whsec_`, matches nothing, and `sign` throws for it. The sender does not sign with it. An endpoint with no other secret has its delivery retried until the secret is fixed. Check receivers and endpoint stores for empty secrets.
+
 ## 0.1.2
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @hexok/auth-redis
 
+## 0.2.3
+
+### Patch Changes
+
+- [#78](https://github.com/crobinson42/hexok/pull/78) [`57273a3`](https://github.com/crobinson42/hexok/commit/57273a3f2027bac7c7f0df9d28e117958c3c72c9) Thanks [@crobinson42](https://github.com/crobinson42)! - An invalid Redis URL no longer puts the URL and its password on the error from `start()`. Fixed in `@hexok/ioredis-lifecycle`.
+- Updated dependencies [[`57273a3`](https://github.com/crobinson42/hexok/commit/57273a3f2027bac7c7f0df9d28e117958c3c72c9)]:
+  - @hexok/ioredis-lifecycle@1.3.0
+
 ## 0.2.2
 
 ### Patch Changes

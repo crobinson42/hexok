@@ -122,10 +122,18 @@ function shouldRetry(error: {
   if (error.statusCode === 429) return true;
   if (error.statusCode !== null && error.statusCode >= 500) return true;
   return (
+    // A 409 while the first request with this key is still running. The retry gets its stored answer.
+    error.name === 'concurrent_idempotent_requests' ||
     error.name === 'rate_limit_exceeded' ||
     error.name === 'application_error' ||
     error.name === 'internal_server_error'
   );
+}
+
+/** Resend's text for these errors can hold the recipient. This message is ours and safe to show. */
+function safeMessage(name: string): string | undefined {
+  if (name !== 'invalid_idempotent_request') return undefined;
+  return 'Email idempotency key was already used with a different payload';
 }
 
 function mapSendError(error: unknown) {
@@ -226,7 +234,7 @@ export class ResendEmailSender extends Adapter(EmailSender) {
             }
             throw terminal(
               'rejected',
-              expose ? result.error.message : undefined,
+              expose ? result.error.message : safeMessage(result.error.name),
             );
           }
           if (!result.data?.id) throw terminal('unavailable', 'missing id');

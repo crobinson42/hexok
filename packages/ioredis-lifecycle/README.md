@@ -6,6 +6,7 @@ Connection lifecycle for hexok Redis adapters built on ioredis. Redis adapters i
 
 ## Guarantees
 
+- `openRedis` throws a `TypeError` with code `ERR_INVALID_URL` for a URL that does not parse. The error does not hold the URL, so it does not hold the password.
 - Every client has an `error` listener from the moment it opens. Errors go to the `LogSink` with `{ adapter, connection }`. ioredis does not print "Unhandled error event".
 - Outside `stop()` cleanup, a guarded command runs only while the state is `ready`. Otherwise it rejects with `NotStarted`, `Starting`, or `Stopped`, and it does not run. During cleanup, `context.run` works while the state is `stopping`.
 - A client that ends after `start()` is logged at `error`.

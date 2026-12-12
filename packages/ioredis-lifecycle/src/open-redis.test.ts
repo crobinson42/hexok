@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import type { Redis } from 'ioredis';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openRedis } from './open-redis.js';
@@ -77,6 +78,21 @@ describe('openRedis', () => {
       });
       expect(client.options.commandTimeout).toBeUndefined();
       expect(client.options.host).toBe('cache.internal');
+    }
+  });
+
+  it('keeps the URL out of the error when it does not parse', () => {
+    const url = 'redis://app:hunter#2@cache.internal:6379';
+    for (const form of [url, { url, options: {} }]) {
+      let thrown: unknown;
+      try {
+        open(form);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(TypeError);
+      expect(thrown).toMatchObject({ code: 'ERR_INVALID_URL' });
+      expect(inspect(thrown)).not.toContain('hunter');
     }
   });
 });

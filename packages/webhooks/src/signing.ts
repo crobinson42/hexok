@@ -38,12 +38,25 @@ export interface VerifyInput {
   readonly toleranceMs?: number;
 }
 
-/** The Standard Webhooks `v1,<base64>` signature of `<id>.<timestamp>.<body>`, an HMAC-SHA256 under the secret's key. */
+/** The HMAC key of a secret, its base64 part decoded. */
+function keyOf(secret: string): Buffer {
+  const encoded = secret.startsWith(SECRET_PREFIX)
+    ? secret.slice(SECRET_PREFIX.length)
+    : secret;
+  return Buffer.from(encoded, 'base64');
+}
+
+/** True when the secret decodes to a key. Anyone can sign with an empty one. */
+export function hasKey(secret: string): boolean {
+  return keyOf(secret).length > 0;
+}
+
+/** The Standard Webhooks `v1,<base64>` signature of `<id>.<timestamp>.<body>`, an HMAC-SHA256 under the secret's key. Throws for a secret that decodes to no key. */
 export function sign(input: SignInput): string {
-  const encoded = input.secret.startsWith(SECRET_PREFIX)
-    ? input.secret.slice(SECRET_PREFIX.length)
-    : input.secret;
-  const key = Buffer.from(encoded, 'base64');
+  const key = keyOf(input.secret);
+  if (key.length === 0) {
+    throw new Error('webhooks: the secret decodes to an empty key');
+  }
   const digest = createHmac('sha256', key)
     .update(`${input.id}.${input.timestamp}.${input.body}`)
     .digest('base64');
@@ -53,6 +66,7 @@ export function sign(input: SignInput): string {
 /**
  * True when one `v1` signature in the header matches one of the secrets and the timestamp is within `toleranceMs` of now.
  * A malformed header or timestamp, or a `toleranceMs` that is not a number zero or more, is false, not a throw.
+ * A secret that decodes to no key matches nothing.
  */
 export function verify(input: VerifyInput): boolean {
   const toleranceMs = input.toleranceMs ?? TOLERANCE_MS;
@@ -65,7 +79,7 @@ export function verify(input: VerifyInput): boolean {
     .split(' ')
     .filter((part) => part.startsWith('v1,'))
     .map((part) => Buffer.from(part.slice(3), 'base64'));
-  for (const secret of input.secrets) {
+  for (const secret of input.secrets.filter(hasKey)) {
     const expected = Buffer.from(
       sign({ secret, id: input.id, timestamp, body: input.body }).slice(3),
       'base64',

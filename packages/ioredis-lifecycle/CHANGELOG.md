@@ -1,5 +1,11 @@
 # @hexok/ioredis-lifecycle
 
+## 1.3.0
+
+### Minor Changes
+
+- [#78](https://github.com/crobinson42/hexok/pull/78) [`57273a3`](https://github.com/crobinson42/hexok/commit/57273a3f2027bac7c7f0df9d28e117958c3c72c9) Thanks [@crobinson42](https://github.com/crobinson42)! - `openRedis` no longer throws an error that holds the Redis URL and its password. A URL that does not parse throws a `TypeError` with the same `ERR_INVALID_URL` code and no `input`.
+
 ## 1.2.1
 
 ### Patch Changes

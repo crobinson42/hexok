@@ -1,5 +1,11 @@
 # @hexok/email-resend
 
+## 1.1.5
+
+### Patch Changes
+
+- [#79](https://github.com/crobinson42/hexok/pull/79) [`27a34b7`](https://github.com/crobinson42/hexok/commit/27a34b779e6a3d9267f1d203aa39319cd5484178) Thanks [@crobinson42](https://github.com/crobinson42)! - A 409 `concurrent_idempotent_requests` is retried and becomes `Unavailable`, not `Rejected`, because the first request may still send the email. A 409 `invalid_idempotent_request` stays `Rejected` and now says the key was used with a different payload.
+
 ## 1.1.4
 
 ### Patch Changes

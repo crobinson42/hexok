@@ -1,5 +1,15 @@
 # @hexok/queue-redis
 
+## 3.0.2
+
+### Patch Changes
+
+- [#79](https://github.com/crobinson42/hexok/pull/79) [`7720757`](https://github.com/crobinson42/hexok/commit/7720757b3b24ef95d5894c10779361bc903cd1bf) Thanks [@crobinson42](https://github.com/crobinson42)! - Docs: delivery is at least once only while the entry is in the stream, and `maintain()`'s `dryRun` defaults to true.
+
+- [#78](https://github.com/crobinson42/hexok/pull/78) [`57273a3`](https://github.com/crobinson42/hexok/commit/57273a3f2027bac7c7f0df9d28e117958c3c72c9) Thanks [@crobinson42](https://github.com/crobinson42)! - An invalid Redis URL no longer puts the URL and its password on the error from `start()`. Fixed in `@hexok/ioredis-lifecycle`.
+- Updated dependencies [[`57273a3`](https://github.com/crobinson42/hexok/commit/57273a3f2027bac7c7f0df9d28e117958c3c72c9)]:
+  - @hexok/ioredis-lifecycle@1.3.0
+
 ## 3.0.1
 
 ### Patch Changes

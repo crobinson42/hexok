@@ -1,6 +1,6 @@
 {
   "name": "@hexok/webhooks",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Outbound webhooks for hexok: Standard Webhooks signing, SSRF-safe sends, and retries over the queue port.",
   "type": "module",
   "license": "MIT",

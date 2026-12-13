@@ -1,6 +1,7 @@
 import { EmailError, type EmailMessage } from '@hexok/email';
 import { Resend } from 'resend';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SEND_TIMEOUT_MS } from './deadline.js';
 import type { LogSink } from './log-sink.js';
 import type { ParkInput } from './park.js';
 import { ResendEmailSender, type ResendLike } from './resend-email.js';
@@ -72,6 +73,70 @@ function failing(statusCode: number, name: string): ResendLike {
 const noWait = { retries: 1, minTimeout: 0, maxTimeout: 0, randomize: false };
 
 describe('ResendEmailSender', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('cancels a request that never answers, retries it with the same key, and leaves no timer', async () => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    const keys: unknown[] = [];
+    const client: ResendLike = {
+      emails: {
+        send(_body, options) {
+          keys.push(options?.idempotencyKey);
+          if (options?.signal) signals.push(options.signal);
+          if (keys.length === 1) return new Promise(() => {});
+          return Promise.resolve({ data: { id: 'email_1' }, error: null });
+        },
+      },
+    };
+    const sender = new ResendEmailSender({
+      client,
+      retry: noWait,
+      logger: spyLogger(),
+    });
+    const { idempotencyKey: _, ...keyless } = base;
+    const sent = sender.send(keyless);
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS + 10);
+    await expect(sent).resolves.toEqual({ id: 'email_1' });
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+    expect(keys[0]).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/));
+    expect(keys[1]).toBe(keys[0]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('gives each send without a key its own key', async () => {
+    const keys: unknown[] = [];
+    const client: ResendLike = {
+      emails: {
+        async send(_body, options) {
+          keys.push(options?.idempotencyKey);
+          return { data: { id: 'email_1' }, error: null };
+        },
+      },
+    };
+    const sender = new ResendEmailSender({ client });
+    const { idempotencyKey: _, ...keyless } = base;
+    await sender.send(keyless);
+    await sender.send(keyless);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it('prints a failed attempt to the console when no logger is passed, without the recipient', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sender = new ResendEmailSender({
+      client: failing(503, 'internal_server_error'),
+      retry: noWait,
+    });
+    await expect(sender.send(secret)).rejects.toMatchObject({
+      code: 'Unavailable',
+    });
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(serialize(warn.mock.calls)).not.toContain(address);
+  });
+
   it('retries 429 and does not retry 422', async () => {
     let calls = 0;
     const client: ResendLike = {
@@ -147,7 +212,7 @@ describe('ResendEmailSender', () => {
       tags: [{ name: 'env', value: 'test' }],
     });
     expect(payload).not.toHaveProperty('html');
-    expect(options).toEqual({ idempotencyKey: 'key-1' });
+    expect(options).toMatchObject({ idempotencyKey: 'key-1' });
   });
 
   it('passes headers through and parks them unless the message is sensitive', async () => {

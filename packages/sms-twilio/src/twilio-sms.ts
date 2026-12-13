@@ -5,7 +5,7 @@ import {
   SmsSender,
 } from '@hexok/sms';
 import { Adapter } from 'hexok';
-import { type LogSink, noopSink } from './log-sink.js';
+import { consoleSink, type LogSink } from './log-sink.js';
 import { courtesyPark, type ParkSink, smsParkInput } from './park.js';
 
 export interface TwilioLike {
@@ -50,7 +50,7 @@ export class TwilioSmsSender extends Adapter(SmsSender) {
     super();
     this.#client = config.client;
     this.#from = config.from;
-    this.#logger = config.logger ?? noopSink;
+    this.#logger = config.logger ?? consoleSink;
     this.#quarantine = config.quarantine;
     this.#exposeProviderErrors = config.exposeProviderErrors ?? false;
   }

@@ -126,7 +126,7 @@ An integration test runs this line as a real user and fails if `ACL LOG` records
 | `startTimeoutMs` | unset | Unset, `start()` waits for Redis. Set it under an orchestrator, so `start()` rejects with `StartTimeout` and the process restarts. |
 | `keyPrefix` | `hexok:sched:` | The lock key is `<keyPrefix>lock:<name>`. Processes that share a prefix share locks. |
 | `lockTtlSec` | `60` | How long a lock outlives a process that dies or loses Redis. Shorter frees a lock sooner. Longer tolerates longer stalls. |
-| `logger` | no-op | A structural `LogSink`. `@hexok/logger` and `console` fit it. |
+| `logger` | the console, `warn` and `error` only | A structural `LogSink`. `@hexok/logger` and `console` fit it. Pass a `NoopLogger` from `@hexok/logger` to print nothing. |
 | `scheduler` | `CronPackageScheduler` | Runs the cron. Its `stop()` resolves once a running tick has finished. Pass your own to fire ticks by hand in tests. |
 
 On Kubernetes, a pod has `terminationGracePeriodSeconds` (30 by default) between `SIGTERM` and `SIGKILL`. An app stops its adapters one after another, so the server close plus every adapter's `stopTimeoutMs` must fit inside it. This adapter's default is 5000 ms.

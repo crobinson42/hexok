@@ -151,6 +151,28 @@ afterEach(() => {
 });
 
 describe('state', () => {
+  it('prints a connection error to the console when no logger is passed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const client = new FakeRedis();
+      const lifecycle = new RedisLifecycle<{ main: Redis }>({
+        adapter: 'queue',
+        stopTimeoutMs: 100,
+      });
+      const starting = lifecycle.start(() => ({ main: client.redis }));
+      const refused = new Error('connect ECONNREFUSED');
+      client.emit('error', refused);
+      expect(error.mock.calls).toEqual([
+        [refused, { adapter: 'queue', connection: 'main' }],
+      ]);
+      client.ready();
+      await starting;
+      await lifecycle.stop();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('a new lifecycle is idle', () => {
     expect(setup().lifecycle.state).toBe('idle');
   });

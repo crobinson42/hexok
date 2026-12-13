@@ -527,6 +527,8 @@ await queue.stop();
       `
 const queue = new RedisQueue({
   redis: { host: '127.0.0.1', port: 1, disconnectTimeout: 100 },
+  // The outage is expected. Anything else on stderr is a crash.
+  logger: { debug() {}, info() {}, warn() {}, error() {} },
 });
 const starting = queue.start().catch(() => undefined);
 await new Promise((resolve) => setTimeout(resolve, 300));
@@ -549,6 +551,8 @@ const queue = new RedisQueue({
   redis: { host: proxy.host, port: proxy.port, disconnectTimeout: 100 },
   keyPrefix: process.env.KEY_PREFIX,
   blockMs: 200,
+  // The outage is expected. Anything else on stderr is a crash.
+  logger: { debug() {}, info() {}, warn() {}, error() {} },
 });
 await queue.start();
 await queue.subscribe('jobs', { consumerGroup: 'workers', maxDeliveries: 'unlimited', handler: async () => 'ack' });

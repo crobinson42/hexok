@@ -1,6 +1,6 @@
 import type { Redis } from 'ioredis';
 import { LifecycleError, messages } from './errors.js';
-import { type LogSink, noopSink } from './log-sink.js';
+import { consoleSink, type LogSink } from './log-sink.js';
 import { redactArguments } from './redact-arguments.js';
 import { settleWithin } from './timing.js';
 
@@ -94,7 +94,7 @@ export class RedisLifecycle<
     this.#adapter = options.adapter;
     this.#stopTimeoutMs = options.stopTimeoutMs;
     this.#startTimeoutMs = options.startTimeoutMs;
-    this.#logger = options.logger ?? noopSink;
+    this.#logger = options.logger ?? consoleSink;
   }
 
   /** The current state. Include it in adapter logs. */

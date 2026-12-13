@@ -190,11 +190,12 @@ const BACK_PRESSURE = 0.9;
 /** How long promote runs find the stream at its mark before the queue logs it, and how often it logs again. */
 const HELD_LOG_MS = 60_000;
 
-const noopSink: LogSink = {
+/** The default logger. A failure is never silent. Pass a logger to send it elsewhere. */
+const consoleSink: LogSink = {
   debug() {},
   info() {},
-  warn() {},
-  error() {},
+  warn: (...args) => console.warn(...args),
+  error: (...args) => console.error(...args),
 };
 
 function startIdOf(startFrom: QueueStartFrom | undefined): string {
@@ -363,7 +364,7 @@ export class RedisQueue extends Adapter(Queue) {
     this.#trimEnabled = config.trim !== false;
     this.#encode = config.encode ?? encodeJson;
     this.#decode = config.decode ?? decodeJson;
-    this.#logger = config.logger ?? noopSink;
+    this.#logger = config.logger ?? consoleSink;
     this.#quarantine = config.quarantine;
     this.#lifecycle = new RedisLifecycle({
       adapter: ADAPTER,

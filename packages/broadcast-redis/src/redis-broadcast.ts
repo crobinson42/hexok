@@ -49,12 +49,20 @@ interface Listening {
   readonly subscribed: Promise<void>;
 }
 
+/** The default logger. A failure is never silent. Pass a logger to send it elsewhere. */
+const consoleSink: LogSink = {
+  debug() {},
+  info() {},
+  warn: (...args) => console.warn(...args),
+  error: (...args) => console.error(...args),
+};
+
 export class RedisBroadcast extends Adapter(Broadcast) {
   readonly #redis: RedisConnection;
   readonly #channelPrefix: string;
   readonly #encode: (payload: unknown) => string;
   readonly #decode: (raw: string) => unknown;
-  readonly #logger: LogSink | undefined;
+  readonly #logger: LogSink;
   readonly #lifecycle: RedisLifecycle<Clients>;
   readonly #channels = new Map<string, Listening>();
   #subscriber: Subscriber | undefined;
@@ -65,7 +73,7 @@ export class RedisBroadcast extends Adapter(Broadcast) {
     this.#channelPrefix = config.channelPrefix ?? 'hexok:broadcast:';
     this.#encode = config.encode ?? encodeJson;
     this.#decode = config.decode ?? decodeJson;
-    this.#logger = config.logger;
+    this.#logger = config.logger ?? consoleSink;
     this.#lifecycle = new RedisLifecycle({
       adapter: ADAPTER,
       stopTimeoutMs: config.stopTimeoutMs ?? 1000,
@@ -190,7 +198,7 @@ export class RedisBroadcast extends Adapter(Broadcast) {
     try {
       payload = this.#decode(raw);
     } catch (error) {
-      this.#logger?.error(
+      this.#logger.error(
         error instanceof Error ? error : new Error('broadcast: decode failed'),
         fields,
       );
@@ -201,7 +209,7 @@ export class RedisBroadcast extends Adapter(Broadcast) {
       try {
         await Promise.resolve(handler({ channel, payload }));
       } catch (error) {
-        this.#logger?.error(
+        this.#logger.error(
           error instanceof Error
             ? error
             : new Error('broadcast: handler failed'),

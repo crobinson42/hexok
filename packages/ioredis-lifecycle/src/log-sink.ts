@@ -6,9 +6,10 @@ export interface LogSink {
   error(message: string | Error, fields?: Record<string, unknown>): void;
 }
 
-export const noopSink: LogSink = {
+/** The default logger. A failure is never silent. Pass a logger to send it elsewhere. */
+export const consoleSink: LogSink = {
   debug() {},
   info() {},
-  warn() {},
-  error() {},
+  warn: (...args) => console.warn(...args),
+  error: (...args) => console.error(...args),
 };

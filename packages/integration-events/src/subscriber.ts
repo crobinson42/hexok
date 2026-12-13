@@ -17,6 +17,11 @@ export interface LogSink {
   error(message: string | Error, fields?: Record<string, unknown>): void;
 }
 
+/** The default logger. A failure is never silent. Pass a logger to send it elsewhere. */
+const consoleSink: LogSink = {
+  error: (...args) => console.error(...args),
+};
+
 /** Structurally `Quarantine.park`. This package does not import `@hexok/quarantine`. */
 export interface ParkInput {
   readonly source: string;
@@ -82,7 +87,7 @@ export class IntegrationSubscriber<C extends ContractDefinition> {
   readonly #contract: C;
   readonly #queue: Queue;
   readonly #service: string;
-  readonly #logger: LogSink | undefined;
+  readonly #logger: LogSink;
   readonly #quarantine: ParkSink | undefined;
   readonly #topicOf = new Map<MessageConstructor, string>();
   readonly #groups = new Set<string>();
@@ -108,7 +113,7 @@ export class IntegrationSubscriber<C extends ContractDefinition> {
     this.#contract = contract;
     this.#queue = deps.queue;
     this.#service = deps.service;
-    this.#logger = deps.logger;
+    this.#logger = deps.logger ?? consoleSink;
     this.#quarantine = deps.quarantine;
     for (const topic of Object.values(contract.topics)) {
       for (const message of topic.messages) {
@@ -212,7 +217,7 @@ export class IntegrationSubscriber<C extends ContractDefinition> {
       if (result.status === 'fulfilled' || subscription === undefined) return;
       const { topic, group } = subscription;
       stuck.add(groupKey(topic, group));
-      this.#logger?.error(
+      this.#logger.error(
         result.reason instanceof Error
           ? result.reason
           : new Error('integration-events: unsubscribe failed'),
@@ -263,7 +268,7 @@ export class IntegrationSubscriber<C extends ContractDefinition> {
     error: Error,
   ): Promise<void> {
     const { topic, group } = plan.subscription;
-    this.#logger?.error(error, { topic, group, id: delivery.id });
+    this.#logger.error(error, { topic, group, id: delivery.id });
     if (this.#quarantine === undefined) return;
     try {
       await this.#quarantine.park({
@@ -283,7 +288,7 @@ export class IntegrationSubscriber<C extends ContractDefinition> {
         parkError instanceof Error
           ? parkError
           : new Error('integration-events: park failed');
-      this.#logger?.error(failure, { topic, group, id: delivery.id });
+      this.#logger.error(failure, { topic, group, id: delivery.id });
       throw failure;
     }
   }

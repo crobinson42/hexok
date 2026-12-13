@@ -21,6 +21,8 @@ export interface LifecycleSubjectConfig {
     readonly host: string;
     readonly port: number;
     readonly disconnectTimeout: number;
+    /** Set only in the test of a socket that stops answering, to keep it short. Elsewhere the adapter's default applies. */
+    readonly socketTimeout?: number;
   };
   /** Pass it as the adapter's `stopTimeoutMs`. */
   readonly stopTimeoutMs: number;
@@ -57,9 +59,16 @@ export function describeRedisLifecycle(
     let tracker: HandleTracker | undefined;
     const subjects: LifecycleSubject[] = [];
 
-    function subject(): LifecycleSubject {
+    function subject(
+      redis: { readonly socketTimeout?: number } = {},
+    ): LifecycleSubject {
       const made = factory({
-        redis: { host: proxy.host, port: proxy.port, disconnectTimeout },
+        redis: {
+          host: proxy.host,
+          port: proxy.port,
+          disconnectTimeout,
+          ...redis,
+        },
         stopTimeoutMs,
       });
       subjects.push(made);
@@ -173,6 +182,18 @@ export function describeRedisLifecycle(
       const ms = await timedStop(made);
       expect(await operating).toMatchObject({ code: 'StoppedBeforeReply' });
       expect(ms).toBeLessThan(stopTimeoutMs + slackMs);
+    });
+
+    it('an operation completes on a new connection when the socket stops answering without closing', async () => {
+      const made = subject({ socketTimeout: 300 });
+      await made.start();
+      await made.operate();
+      proxy.strand();
+      const started = Date.now();
+      await made.operate();
+      // The stranded socket never answers, so this reply came over a new one.
+      expect(Date.now() - started).toBeGreaterThan(250);
+      await made.operate();
     });
 
     it('stop resolves within stopTimeoutMs while Redis refuses connections', async () => {

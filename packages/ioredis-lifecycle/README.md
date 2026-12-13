@@ -119,6 +119,7 @@ Adapters follow four rules in their own logs:
 - During `start()`, ioredis retries with its `retryStrategy`, and each failed attempt is logged. Without `startTimeoutMs`, `start()` waits until Redis returns. An app that boots before Redis then waits for it.
 - If `retryStrategy` gives up after `start()`, the connection ends and is logged at `error`. `state` stays `ready` and commands fail until `stop()` and `start()`. The default `retryStrategy` never gives up.
 - During an outage, ioredis holds commands in its offline queue. `openRedis` sets `maxRetriesPerRequest: null`, so they wait for Redis instead of failing after 20 attempts.
+- A network can drop a connection without closing it. `openRedis` sets `socketTimeout` to 30 seconds. When Redis sends nothing for that long while a command waits, ioredis closes the socket, logs the error, reconnects, and sends the unanswered commands again. Without it, Linux can hold such a socket for about 15 minutes. `commandTimeout` does not help, because it rejects the command and keeps the socket.
 - `disconnect()` ends a reconnecting client and rejects its offline-queued commands. The guard still rejects commands that remain pending when `stop()` stops waiting with `StoppedBeforeReply`.
 - A Redis that accepts connections and does not answer never replies to `QUIT`. The `QUIT` gets only the time left, and then the client is disconnected.
 - After `stop()` resolves, ioredis can hold a half-closed socket to an unanswering Redis for `disconnectTimeout`. That is 2 seconds by default. Set `disconnectTimeout` in the redis options to let the process exit sooner.
@@ -138,7 +139,7 @@ Unset, `start()` waits for Redis, which suits compose-style boot. Set it under a
 
 An invalid `stopTimeoutMs` or `startTimeoutMs` throws a `RangeError` that starts with the adapter name.
 
-`openRedis(redis, overrides?)` takes a `RedisConnection` and sets `maxRetriesPerRequest: null`. A `RedisConnection` is a URL, ioredis options, or `{ url, options }`. With `{ url, options }`, what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Options you pass win over `maxRetriesPerRequest`. `overrides` win over both. An adapter uses them for a setting one client needs, such as no `commandTimeout` on a blocking connection.
+`openRedis(redis, overrides?)` takes a `RedisConnection` and sets `maxRetriesPerRequest: null` and `socketTimeout: 30_000`. A `RedisConnection` is a URL, ioredis options, or `{ url, options }`. With `{ url, options }`, what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Options you pass win over those two. `overrides` win over everything. An adapter uses them for a setting one client needs, such as the timeouts of a blocking connection.
 
 `sleep(ms, signal?)` resolves after `ms` or as soon as `signal` aborts. Use it for backoff. It never rejects and leaves no timer or listener.
 
@@ -251,12 +252,17 @@ const abort = new AbortController();
 const blocking = this.#lifecycle.attach({
   operation: 'subscribe',
   connection: 'blocking',
-  open: () => openRedis(this.#redis),
+  open: () =>
+    openRedis(this.#redis, {
+      commandTimeout: undefined,
+      blockingTimeout: undefined,
+      socketTimeout: blockMs + 10_000,
+    }),
   fields: { topic },
 });
 const rows = await this.#lifecycle.run(
   'subscribe',
-  () => blocking.xreadgroup('GROUP', group, consumer, 'BLOCK', 1000, 'STREAMS', key, '>'),
+  () => blocking.xreadgroup('GROUP', group, consumer, 'BLOCK', blockMs, 'STREAMS', key, '>'),
   { signal: abort.signal },
 );
 
@@ -264,3 +270,9 @@ const rows = await this.#lifecycle.run(
 abort.abort(new Error('unsubscribed'));
 this.#lifecycle.detach(blocking);
 ```
+
+Give a blocking connection its own timeouts. The caller's do not allow for `BLOCK`, and neither does the default `socketTimeout` when the block is 30 seconds or longer:
+
+- `commandTimeout` runs from the first send. After a reconnect, ioredis sends the read again and Redis starts the block again, but the timer does not restart. A healthy reconnect can then reject the read with `Command timed out`.
+- `blockingTimeout` resolves the read with `null`, the same as a block that ended with no entries. It logs nothing and keeps the socket.
+- `socketTimeout` closes a socket that sent nothing in that time. The lifecycle logs the error, and ioredis reconnects and sends the read again. Set it above the block.

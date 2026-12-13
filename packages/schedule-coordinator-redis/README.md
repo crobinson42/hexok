@@ -94,6 +94,7 @@ Every log carries `adapter: 'schedule'`. `connection` is `commands`, and appears
 - During `start()`, ioredis retries, and each failed attempt is logged. Without `startTimeoutMs`, `start()` waits until Redis returns.
 - If `retryStrategy` gives up after `start()`, the connection ends and is logged at `error`. `state` stays `ready` and commands fail until `stop()` and `start()`. The default `retryStrategy` never gives up.
 - During an outage, a tick's `SET` waits in the ioredis offline queue. When Redis answers, the tick runs only if it got the lock and the lock is still valid with its margin. A `SET` answered later than the TTL less the margin releases the lock and skips the tick.
+- A network can drop a connection without closing it. When Redis does not answer a command for 30 seconds, the connection is replaced, the error is logged, and the unanswered commands are sent again. You do not need to set a timeout.
 - A tick whose renews do not answer aborts before its lock can expire, because another process may take the lock then.
 - `stop()` resolves within `stopTimeoutMs` while Redis refuses connections, stops answering, or the client is reconnecting. Commands still pending are logged with `StoppedBeforeReply`.
 - A lock that `stop()` could not release expires after `lockTtlSec`. That is safe. The lock only holds other processes off this job until then. It never makes a job run twice, and the next tick after it expires runs normally.

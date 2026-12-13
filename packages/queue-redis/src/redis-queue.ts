@@ -24,7 +24,7 @@ import {
   retryExhausted,
 } from '@hexok/queue';
 import { Adapter } from 'hexok';
-import type { Redis } from 'ioredis';
+import type { Redis, RedisOptions } from 'ioredis';
 import { decodeJson, encodeJson } from './codec.js';
 import {
   maintainStreams,
@@ -190,6 +190,12 @@ const BACK_PRESSURE = 0.9;
 /** How long promote runs find the stream at its mark before the queue logs it, and how often it logs again. */
 const HELD_LOG_MS = 60_000;
 
+/**
+ * How long past `blockMs` the doorbell waits for Redis before it reconnects.
+ * It outlasts a short stall, such as a failover or a busy event loop, and ends a dead socket before TCP keepalive would.
+ */
+const DOORBELL_GRACE_MS = 10_000;
+
 /** The default logger. A failure is never silent. Pass a logger to send it elsewhere. */
 const consoleSink: LogSink = {
   debug() {},
@@ -264,6 +270,20 @@ function fieldOf(fields: string[], name: string): string | undefined {
     if (fields[i] === name) return fields[i + 1];
   }
   return undefined;
+}
+
+/**
+ * The doorbell's own deadline, in place of the caller's timeouts, which do not allow for `BLOCK`.
+ * `socketTimeout` is the one that recovers: it closes a socket that stopped answering, and ioredis reconnects and sends the read again.
+ * `commandTimeout` and `blockingTimeout` only settle the read. The next read then waits on the same dead socket.
+ * `BLOCK 0` has no end to wait past, so it gets no deadline.
+ */
+function doorbellTimeouts(blockMs: number): RedisOptions {
+  return {
+    commandTimeout: undefined,
+    blockingTimeout: undefined,
+    socketTimeout: blockMs > 0 ? blockMs + DOORBELL_GRACE_MS : undefined,
+  };
 }
 
 /** The id of the stream's newest entry, or `0-0` when it has none. */
@@ -757,13 +777,12 @@ export class RedisQueue extends Adapter(Queue) {
 
   /**
    * Opens the doorbell connection and starts the promote timer. Call it only while ready, after the first topic is added.
-   * ioredis applies `commandTimeout` to `XREAD BLOCK`, so the doorbell connection drops it.
    */
   #openReader(): Reader {
     const client = this.#lifecycle.attach({
       operation: 'subscribe',
       connection: 'blocking',
-      open: () => openRedis(this.#redis, { commandTimeout: undefined }),
+      open: () => openRedis(this.#redis, doorbellTimeouts(this.#blockMs)),
     });
     const reader: Reader = {
       client,

@@ -9,6 +9,7 @@ A TCP proxy in front of Redis that fakes outages. `RedisProxy.start()` listens o
 - `refuse()` closes the listener. New connections get `ECONNREFUSED`. Open connections keep working.
 - `blackhole()` accepts connections and answers nothing, on open and new connections alike.
 - `drop()` destroys every open connection.
+- `strand()` silences every open connection for good and passes new ones, like a NAT that forgot the flow. `restore()` does not revive them.
 - `restore()` goes back to pass-through on the same port. Bytes held while blackholed are sent in order.
 - `close()` destroys every connection and closes the listener. It leaves no handles.
 
@@ -50,6 +51,7 @@ The factory gets `redis` options that point at the proxy, and a `stopTimeoutMs`.
 - `operate` rejects with `NotStarted` before start, `Starting` during start, and `Stopped` after stop.
 - `start` rejects with `Stopped` when `stop` is called while Redis is down, or at once.
 - An operation queued during an outage or blackhole rejects with `StoppedBeforeReply` on stop.
+- An operation completes on a new connection when the socket stops answering without closing.
 - `stop` resolves within `stopTimeoutMs` while Redis refuses connections, is blackholed, or has just dropped them.
 - No socket or timer the adapter made outlives `stop`, after one cycle and after three.
 - `start` works again after `stop`.

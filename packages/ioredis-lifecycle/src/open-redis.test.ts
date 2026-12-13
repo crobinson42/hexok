@@ -16,19 +16,42 @@ afterEach(() => {
 });
 
 describe('openRedis', () => {
-  it('waits through an outage by default', () => {
-    const client = open('redis://cache.internal:6380/2', { lazyConnect: true });
-    expect(client.options).toMatchObject({
-      host: 'cache.internal',
-      port: 6380,
-      db: 2,
-      maxRetriesPerRequest: null,
-    });
+  it('waits through an outage and replaces a silent socket by default, in every form', () => {
+    const url = 'redis://cache.internal:6380/2';
+    const forms = [
+      url,
+      { host: 'cache.internal', port: 6380, db: 2 },
+      { url, options: {} },
+    ] as const;
+    for (const form of forms) {
+      expect(open(form, { lazyConnect: true }).options).toMatchObject({
+        host: 'cache.internal',
+        port: 6380,
+        db: 2,
+        maxRetriesPerRequest: null,
+        socketTimeout: 30_000,
+      });
+    }
   });
 
-  it('lets options win over the default', () => {
-    const client = open({ lazyConnect: true, maxRetriesPerRequest: 3 });
-    expect(client.options.maxRetriesPerRequest).toBe(3);
+  it('lets options win over the defaults', () => {
+    const options = {
+      lazyConnect: true,
+      maxRetriesPerRequest: 3,
+      socketTimeout: 5000,
+    };
+    const url = 'redis://cache.internal:6380';
+    for (const form of [options, { url, options }]) {
+      expect(open(form).options).toMatchObject({
+        maxRetriesPerRequest: 3,
+        socketTimeout: 5000,
+      });
+    }
+  });
+
+  it('lets options turn the socket timeout off', () => {
+    const client = open({ lazyConnect: true, socketTimeout: undefined });
+    expect(client.options.socketTimeout).toBeUndefined();
   });
 
   it('takes a URL with options, and what the URL states wins', () => {

@@ -272,6 +272,61 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     },
   );
 
+  it('the doorbell reconnects when its socket stops answering without closing, and logs it once', async () => {
+    const proxy = await RedisProxy.start();
+    proxies.push(proxy);
+    const errors: Array<{ error: unknown; fields: unknown }> = [];
+    const queue = new RedisQueue({
+      redis: {
+        host: proxy.host,
+        port: proxy.port,
+        // Shorter than the block. It stays on the commands connection.
+        socketTimeout: 150,
+      },
+      keyPrefix: newPrefix(),
+      blockMs: 400,
+      // The fallback read runs every 60 s, so a delivery within the test came through the doorbell.
+      visibilityMs: 120_000,
+      promoteMs: 60_000,
+      stopTimeoutMs: 1000,
+      logger: {
+        debug() {},
+        info() {},
+        warn() {},
+        error: (error, fields) => errors.push({ error, fields }),
+      },
+    });
+    queues.push(queue);
+    await queue.start();
+    const seen: unknown[] = [];
+    await subscribe(queue, 'a', {
+      consumerGroup: 'g',
+      handler: async (message) => {
+        seen.push(message.payload);
+      },
+    });
+    await waitFor(() => proxy.connections === 2);
+    // Several reads end on their own, so the caller's timeout did not reach the doorbell.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(errors).toEqual([]);
+
+    proxy.strand();
+    // The commands connection is stranded too. Its own socketTimeout replaces it, and ioredis sends the publish again.
+    await queue.publish('a', 'after');
+    expect(seen).toEqual([]);
+    const blocking = () =>
+      errors.filter(
+        ({ fields }) =>
+          (fields as { connection?: string }).connection === 'blocking',
+      );
+    await vi.waitFor(() => expect(seen).toEqual(['after']), {
+      timeout: 13_000,
+      interval: 50,
+    });
+    expect(blocking()).toHaveLength(1);
+    expect(String(blocking()[0]?.error)).toContain('Socket timeout');
+  }, 20_000);
+
   it('a topic subscribed while the doorbell blocks gets an entry published right after', async () => {
     const url = process.env.REDIS_URL ?? '';
     const prefix = newPrefix();

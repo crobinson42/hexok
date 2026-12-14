@@ -1,5 +1,15 @@
 # @hexok/ioredis-lifecycle
 
+## 1.4.0
+
+### Minor Changes
+
+- [#82](https://github.com/crobinson42/hexok/pull/82) [`d15a24a`](https://github.com/crobinson42/hexok/commit/d15a24ad6469891176c013f954285fee9efd5267) Thanks [@crobinson42](https://github.com/crobinson42)! - Without a `logger`, warnings and errors go to the console. They used to be dropped, so an adapter that could not reach its provider failed without a word. `debug` and `info` stay silent. Pass a `NoopLogger` from `@hexok/logger` to print nothing.
+
+- [#81](https://github.com/crobinson42/hexok/pull/81) [`2c72e65`](https://github.com/crobinson42/hexok/commit/2c72e657720653e3fbf23894d9b35b827c5a09cd) Thanks [@crobinson42](https://github.com/crobinson42)! - `openRedis` sets `socketTimeout` to 30 seconds. When Redis sends nothing for that long while a command waits, ioredis reconnects and sends the unanswered commands again. A connection that went silent without closing could hang for about 15 minutes on Linux. An idle connection is not affected. A `socketTimeout` you pass wins, and `undefined` turns it off.
+  
+  If your own adapter opens a client with `openRedis` for a command that blocks 30 seconds or longer, or forever, pass a `socketTimeout` above the block, or `undefined`. The README shows the timeouts a blocking connection needs.
+
 ## 1.3.0
 
 ### Minor Changes

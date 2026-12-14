@@ -1,5 +1,15 @@
 # @hexok/email-mailgun
 
+## 1.1.0
+
+### Minor Changes
+
+- [#82](https://github.com/crobinson42/hexok/pull/82) [`71f1eb7`](https://github.com/crobinson42/hexok/commit/71f1eb78f65fa95c11a8831a8a00ca890f126640) Thanks [@crobinson42](https://github.com/crobinson42)! - A request that Mailgun does not answer within 60 seconds throws `Unavailable`. It could hang without an end. Mailgun may still have accepted the message.
+  
+  Without a `logger`, warnings and errors go to the console. They used to be dropped, so an adapter that could not reach its provider failed without a word. `debug` and `info` stay silent. Pass a `NoopLogger` from `@hexok/logger` to print nothing.
+  
+  The README names the supported `mailgun.js` range, `^14`.
+
 ## 1.0.0
 
 ### Major Changes

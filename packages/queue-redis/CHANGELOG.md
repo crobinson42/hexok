@@ -1,5 +1,19 @@
 # @hexok/queue-redis
 
+## 3.1.0
+
+### Minor Changes
+
+- [#82](https://github.com/crobinson42/hexok/pull/82) [`d15a24a`](https://github.com/crobinson42/hexok/commit/d15a24ad6469891176c013f954285fee9efd5267) Thanks [@crobinson42](https://github.com/crobinson42)! - Without a `logger`, warnings and errors go to the console. They used to be dropped, so an adapter that could not reach its provider failed without a word. `debug` and `info` stay silent. Pass a `NoopLogger` from `@hexok/logger` to print nothing.
+
+### Patch Changes
+
+- [#81](https://github.com/crobinson42/hexok/pull/81) [`c7437f6`](https://github.com/crobinson42/hexok/commit/c7437f61ec2a6a4ebd14a304f405f9750b1c75fc) Thanks [@crobinson42](https://github.com/crobinson42)! - The queue recovers on its own from a connection that stops answering without closing. It used to wait for the operating system, up to about 15 minutes on Linux. The commands connection is replaced after 30 seconds without an answer, and the doorbell after `blockMs` plus 10 seconds.
+  
+  The doorbell now also ignores `blockingTimeout` and `socketTimeout` from the `redis` options, as it already did `commandTimeout`. A `socketTimeout` at or below `blockMs` used to make it reconnect on every idle read. No timeout you set needs to allow for `blockMs`.
+- Updated dependencies [[`d15a24a`](https://github.com/crobinson42/hexok/commit/d15a24ad6469891176c013f954285fee9efd5267), [`2c72e65`](https://github.com/crobinson42/hexok/commit/2c72e657720653e3fbf23894d9b35b827c5a09cd)]:
+  - @hexok/ioredis-lifecycle@1.4.0
+
 ## 3.0.2
 
 ### Patch Changes

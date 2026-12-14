@@ -1,5 +1,11 @@
 # @hexok/integration-events
 
+## 0.2.5
+
+### Patch Changes
+
+- [#82](https://github.com/crobinson42/hexok/pull/82) [`d15a24a`](https://github.com/crobinson42/hexok/commit/d15a24ad6469891176c013f954285fee9efd5267) Thanks [@crobinson42](https://github.com/crobinson42)! - Without a `logger`, errors go to the console. They used to be dropped. Pass a logger to send them elsewhere.
+
 ## 0.2.4
 
 ### Patch Changes

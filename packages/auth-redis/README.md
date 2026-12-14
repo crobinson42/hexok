@@ -52,7 +52,7 @@ To debug a session, hash its id with `sessionKey(id, keyPrefix)`, then use `HGET
 | `identity` | required | The identity's Standard Schema. |
 | `idleSeconds`, `absoluteSeconds` | required | Both clocks. `sessionConfig(env)` from `@hexok/auth` reads them. |
 | `keyPrefix` | `hexok:session:` | Every key starts with it. |
-| `logger` | silent | A `LogSink`, such as `@hexok/logger` or `console`. |
+| `logger` | the console, `warn` and `error` only | A `LogSink`, such as `@hexok/logger` or `console`. |
 | `startTimeoutMs` | unset | Rejects `start()` when Redis is not ready in time. |
 | `stopTimeoutMs` | `5000` | The total time `stop()` may take. |
 

@@ -133,7 +133,7 @@ Adapters follow four rules in their own logs:
 | `adapter` | required | Prefixes every error message and is the `adapter` log field. |
 | `stopTimeoutMs` | required | Each adapter knows how long its cleanup needs, such as waiting for handlers. The adapter sets and documents its default. |
 | `startTimeoutMs` | unset | See below. |
-| `logger` | no-op | A structural `LogSink`. `@hexok/logger` and `console` fit it. |
+| `logger` | the console, `warn` and `error` only | A structural `LogSink`. `@hexok/logger` and `console` fit it. Pass a `NoopLogger` from `@hexok/logger` to print nothing. |
 
 Unset, `start()` waits for Redis, which suits compose-style boot. Set it under an orchestrator such as Kubernetes, so the process exits and is restarted.
 
@@ -164,8 +164,6 @@ export interface RedisLockConfig {
   readonly logger?: LogSink;
 }
 
-const silent: LogSink = { debug() {}, info() {}, warn() {}, error() {} };
-
 export class RedisLock {
   readonly #redis: RedisConnection;
   readonly #logger: LogSink;
@@ -175,11 +173,11 @@ export class RedisLock {
 
   constructor(config: RedisLockConfig) {
     this.#redis = config.redis;
-    this.#logger = config.logger ?? silent;
+    this.#logger = config.logger ?? console;
     this.#lifecycle = new RedisLifecycle({
       adapter: 'lock',
       stopTimeoutMs: config.stopTimeoutMs ?? 5000,
-      logger: config.logger,
+      logger: this.#logger,
     });
   }
 

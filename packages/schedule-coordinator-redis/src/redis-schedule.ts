@@ -52,11 +52,12 @@ else
 end
 `;
 
-const silent: LogSink = {
+/** The default logger. A failure is never silent. Pass a logger to send it elsewhere. */
+const consoleSink: LogSink = {
   debug() {},
   info() {},
-  warn() {},
-  error() {},
+  warn: (...args) => console.warn(...args),
+  error: (...args) => console.error(...args),
 };
 
 interface HeldLock {
@@ -101,7 +102,7 @@ export class RedisScheduleCoordinator extends Adapter(ScheduleCoordinator) {
     this.#keyPrefix = config.keyPrefix ?? 'hexok:sched:';
     this.#lockTtlSec = config.lockTtlSec ?? 60;
     this.#stopTimeoutMs = config.stopTimeoutMs ?? 5000;
-    this.#logger = config.logger ?? silent;
+    this.#logger = config.logger ?? consoleSink;
     this.#scheduler = config.scheduler ?? new CronPackageScheduler();
     this.#lifecycle = new RedisLifecycle({
       adapter: ADAPTER,

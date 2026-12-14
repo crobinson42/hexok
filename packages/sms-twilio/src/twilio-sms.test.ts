@@ -1,6 +1,6 @@
 import { SmsError } from '@hexok/sms';
 import twilio from 'twilio';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { LogSink } from './log-sink.js';
 import type { ParkInput, ParkSink } from './park.js';
 import {
@@ -17,6 +17,25 @@ function sender(create: TwilioLike['messages']['create']): TwilioSmsSender {
 }
 
 describe('TwilioSmsSender', () => {
+  it('prints a failed send to the console when no logger is passed, without the destination', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(
+        sender(async () => {
+          throw Object.assign(new Error('no route to +1555'), { status: 400 });
+        }).send({ to: '+1555', body: 'hi' }),
+      ).rejects.toMatchObject({ code: 'Rejected' });
+      expect(error.mock.calls).toEqual([
+        [
+          'sms: twilio send failed',
+          { code: undefined, status: 400, attempt: 1 },
+        ],
+      ]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('sends one recipient from adapter config', async () => {
     let body: unknown;
     const result = await sender(async (input) => {

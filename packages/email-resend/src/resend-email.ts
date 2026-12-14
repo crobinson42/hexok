@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   assertEmailMessage,
   EmailError,
@@ -6,7 +7,8 @@ import {
 } from '@hexok/email';
 import { Adapter } from 'hexok';
 import pRetry, { AbortError } from 'p-retry';
-import { type LogSink, noopSink } from './log-sink.js';
+import { withDeadline } from './deadline.js';
+import { consoleSink, type LogSink } from './log-sink.js';
 import {
   attemptOf,
   courtesyPark,
@@ -42,7 +44,7 @@ export interface ResendLike {
   emails: {
     send(
       payload: ResendEmailPayload,
-      options?: { idempotencyKey?: string },
+      options?: { idempotencyKey?: string; signal?: AbortSignal },
     ): Promise<{
       data: { id: string } | null;
       error: {
@@ -172,7 +174,7 @@ export class ResendEmailSender extends Adapter(EmailSender) {
     super();
     this.#client = config.client;
     this.#sandbox = config.sandbox ?? false;
-    this.#logger = config.logger ?? noopSink;
+    this.#logger = config.logger ?? consoleSink;
     this.#retry = config.retry;
     this.#quarantine = config.quarantine;
     this.#exposeProviderErrors = config.exposeProviderErrors ?? false;
@@ -209,15 +211,16 @@ export class ResendEmailSender extends Adapter(EmailSender) {
     }
     if (message.headers) payload.headers = { ...message.headers };
     const expose = this.#exposeProviderErrors && !message.sensitive;
-    const options = message.idempotencyKey
-      ? { idempotencyKey: message.idempotencyKey }
-      : undefined;
+    // One key for every attempt, so a retry after a lost answer does not send the email twice.
+    const idempotencyKey = message.idempotencyKey || randomUUID();
     try {
       const id = await pRetry(
         async () => {
           let result: Awaited<ReturnType<ResendLike['emails']['send']>>;
           try {
-            result = await this.#client.emails.send(payload, options);
+            result = await withDeadline((signal) =>
+              this.#client.emails.send(payload, { idempotencyKey, signal }),
+            );
           } catch (error) {
             throw error instanceof Error ? error : new Error('email: network');
           }

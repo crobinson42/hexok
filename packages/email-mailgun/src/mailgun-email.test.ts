@@ -1,6 +1,7 @@
 import { EmailError, type EmailMessage } from '@hexok/email';
 import Mailgun from 'mailgun.js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SEND_TIMEOUT_MS } from './deadline.js';
 import type { LogSink } from './log-sink.js';
 import { MailgunEmailSender, type MailgunLike } from './mailgun-email.js';
 import type { ParkInput } from './park.js';
@@ -68,6 +69,45 @@ function failing(status: number): MailgunLike {
 }
 
 describe('MailgunEmailSender', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('throws and parks Unavailable when Mailgun never answers, and leaves no timer', async () => {
+    vi.useFakeTimers();
+    const parked: ParkInput[] = [];
+    const sender = new MailgunEmailSender({
+      client: { messages: { create: () => new Promise(() => {}) } },
+      domain: 'mg.example.com',
+      logger: spyLogger(),
+      quarantine: {
+        async park(input: ParkInput) {
+          parked.push(input);
+          return { id: 'q1' };
+        },
+      },
+    });
+    const sent = expect(sender.send(message)).rejects.toMatchObject({
+      code: 'Unavailable',
+    });
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS);
+    await sent;
+    expect(parked).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('prints a failed send to the console when no logger is passed, without the recipient', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sender = new MailgunEmailSender({
+      client: failing(500),
+      domain: 'mg.example.com',
+    });
+    await expect(sender.send(secret)).rejects.toBeInstanceOf(Error);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(serialize(error.mock.calls)).not.toContain(address);
+  });
+
   it('sets testmode only in sandbox and stores idempotency as a variable', async () => {
     const calls: unknown[] = [];
     const client: MailgunLike = {

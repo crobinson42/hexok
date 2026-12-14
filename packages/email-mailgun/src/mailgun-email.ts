@@ -5,7 +5,8 @@ import {
   EmailSender,
 } from '@hexok/email';
 import { Adapter } from 'hexok';
-import { type LogSink, noopSink } from './log-sink.js';
+import { withDeadline } from './deadline.js';
+import { consoleSink, type LogSink } from './log-sink.js';
 import { courtesyPark, emailParkInput, type ParkSink } from './park.js';
 
 export interface MailgunLike {
@@ -71,7 +72,7 @@ export class MailgunEmailSender extends Adapter(EmailSender) {
     this.#client = config.client;
     this.#domain = config.domain;
     this.#sandbox = config.sandbox ?? false;
-    this.#logger = config.logger ?? noopSink;
+    this.#logger = config.logger ?? consoleSink;
     this.#quarantine = config.quarantine;
     this.#exposeProviderErrors = config.exposeProviderErrors ?? false;
   }
@@ -122,7 +123,9 @@ export class MailgunEmailSender extends Adapter(EmailSender) {
       }
     }
     try {
-      const result = await this.#client.messages.create(this.#domain, data);
+      const result = await withDeadline(() =>
+        this.#client.messages.create(this.#domain, data),
+      );
       if (!result.id) {
         this.#logger.error('email: mailgun missing id', {
           domain: this.#domain,

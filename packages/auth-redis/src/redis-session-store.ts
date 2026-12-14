@@ -29,11 +29,12 @@ const ADAPTER = 'auth-session';
 const DEFAULT_KEY_PREFIX = 'hexok:session:';
 const RECORD_VERSION = '1';
 
-const silent: LogSink = {
+/** The default logger. A failure is never silent. Pass a logger to send it elsewhere. */
+const consoleSink: LogSink = {
   debug() {},
   info() {},
-  warn() {},
-  error() {},
+  warn: (...args) => console.warn(...args),
+  error: (...args) => console.error(...args),
 };
 
 // KEYS[1] the session key. ARGV: identity JSON, created ms, absolute end ms, version, TTL ms.
@@ -130,7 +131,7 @@ export class RedisSessionStore<S extends StandardSchemaV1> extends Adapter(
     this.#keyPrefix = config.keyPrefix ?? DEFAULT_KEY_PREFIX;
     this.#idleMs = config.idleSeconds * 1000;
     this.#absoluteMs = config.absoluteSeconds * 1000;
-    this.#logger = config.logger ?? silent;
+    this.#logger = config.logger ?? consoleSink;
     this.#now = config.now ?? Date.now;
     this.#lifecycle = new RedisLifecycle({
       adapter: ADAPTER,

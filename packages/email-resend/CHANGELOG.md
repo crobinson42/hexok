@@ -1,5 +1,15 @@
 # @hexok/email-resend
 
+## 1.2.0
+
+### Minor Changes
+
+- [#82](https://github.com/crobinson42/hexok/pull/82) [`66cae0f`](https://github.com/crobinson42/hexok/commit/66cae0f1e5bd4256fadaf08fd20ce246fb9ea200) Thanks [@crobinson42](https://github.com/crobinson42)! - A request that Resend does not answer within 60 seconds is cancelled and retried. One attempt could hang for 5 minutes, and four attempts for 20.
+  
+  A message without an `idempotencyKey` gets a random one per `send`, so a retry after a lost answer does not send the email twice. Two `send` calls are still two emails.
+  
+  Without a `logger`, warnings and errors go to the console. They used to be dropped, so an adapter that could not reach its provider failed without a word. `debug` and `info` stay silent. Pass a `NoopLogger` from `@hexok/logger` to print nothing.
+
 ## 1.1.5
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @hexok/sms-twilio
 
+## 1.1.0
+
+### Minor Changes
+
+- [#82](https://github.com/crobinson42/hexok/pull/82) [`d15a24a`](https://github.com/crobinson42/hexok/commit/d15a24ad6469891176c013f954285fee9efd5267) Thanks [@crobinson42](https://github.com/crobinson42)! - Without a `logger`, warnings and errors go to the console. They used to be dropped, so an adapter that could not reach its provider failed without a word. `debug` and `info` stay silent. Pass a `NoopLogger` from `@hexok/logger` to print nothing.
+  
+  The README names the supported `twilio` range, `^6`.
+
 ## 1.0.0
 
 ### Major Changes

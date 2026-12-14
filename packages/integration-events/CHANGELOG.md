@@ -1,5 +1,11 @@
 # @hexok/integration-events
 
+## 0.2.6
+
+### Patch Changes
+
+- [#83](https://github.com/crobinson42/hexok/pull/83) [`fbbba58`](https://github.com/crobinson42/hexok/commit/fbbba582e5c55e8ba10d4c287976034dbdee3d12) Thanks [@crobinson42](https://github.com/crobinson42)! - The README says how `@hexok/queue-redis` 4.0 decides how long entries stay.
+
 ## 0.2.5
 
 ### Patch Changes

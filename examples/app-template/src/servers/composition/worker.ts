@@ -84,18 +84,6 @@ export async function main(env: Env): Promise<void> {
 
   runtime.scheduleCoordinator.register(subscribers.reminder.registration());
   runtime.scheduleCoordinator.register(posts.publishDuePosts.registration());
-  runtime.scheduleCoordinator.register({
-    name: 'queue.maintain',
-    cron: '15 * * * *',
-    timezone: 'UTC',
-    onTick: async ({ signal }) => {
-      if (signal.aborted) return;
-      await runtime.domainEventsQueue.maintain({
-        dryRun: false,
-        idleConsumerMs: 3_600_000,
-      });
-    },
-  });
 
   assertDistinctHandlerGroups(domainQueueHandlers);
 

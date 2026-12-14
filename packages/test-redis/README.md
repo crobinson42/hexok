@@ -36,7 +36,11 @@ import { describeRedisLifecycle } from '@hexok/test-redis';
 import { RedisQueue } from './redis-queue.js';
 
 describeRedisLifecycle('RedisQueue', ({ redis, stopTimeoutMs }) => {
-  const queue = new RedisQueue({ redis, stopTimeoutMs });
+  const queue = new RedisQueue({
+    redis,
+    stopTimeoutMs,
+    keepUnfinishedFor: 'forever',
+  });
   return {
     start: () => queue.start(),
     stop: () => queue.stop(),

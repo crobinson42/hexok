@@ -281,13 +281,12 @@ const webhooksQueue = new RedisQueue({
   redis,
   keyPrefix: 'webhooks:',
   delayedPrefix: 'webhooks-delayed:',
-  retentionMs: 3_600_000,
-  maxLen: 200_000,
+  keepUnfinishedFor: { days: 7 },
   stopTimeoutMs: 35_000,
 });
 ```
 
-- Acknowledged entries stay in the stream until the age trim, and `MAXLEN ~` counts them. With the defaults, a day of fan-out, delivery, and retry entries would push out pending ones. Set `retentionMs` to 1 to 2 hours, and `maxLen` to at least the peak entries per second times that retention.
+- `keepUnfinishedFor` is how long work waits while no worker runs. Finished entries are removed for you, so the queue needs no `maxLen`. With `@hexok/queue-redis` 3.x, set `retentionMs` and `maxLen` instead, as its README says.
 - A pending retry holds its payload in the delayed set for up to about 27.5 hours. At 2 KB a payload, one million pending retries take about 2 GB.
 - Set the queue's `stopTimeoutMs` to at least `timeoutMs` plus two `hookTimeoutMs`, 35 seconds with the defaults, and fit it in the orchestrator's grace period.
 
@@ -298,5 +297,5 @@ const webhooksQueue = new RedisQueue({
 - Delivery logs. The hooks receive every call, success, and failure. The product writes them where its UI reads them.
 - Disabling endpoints. The package stops a delivery on a 410 and reports exhausted ones. The product decides when to disable an endpoint, and `get` returning null stops its pending deliveries.
 - The outbox. The guarantee starts at a successful `publish`. A crash between the product's own write and `publish` loses the event unless the product uses an outbox. Pass the outbox row's id in `eventId`.
-- Redis sizing. The product sizes `maxLen`, `retentionMs`, and Redis memory from its peak rate, as above.
+- Redis sizing. The product chooses `keepUnfinishedFor` and sizes Redis memory from its peak rate and the longest outage it must survive.
 - Event versions. A breaking payload change is a new event type, such as `report.submitted.v2`.

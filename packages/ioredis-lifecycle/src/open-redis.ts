@@ -15,8 +15,19 @@ type ConstructorOptions = RedisOptions & {
 };
 
 /**
- * Opens an ioredis client with `maxRetriesPerRequest: null`, so a command waits through an outage instead of failing after 20 retries.
- * Options passed in win, including `maxRetriesPerRequest`. `overrides` win over both, for an adapter that needs a setting on one client.
+ * What every client gets unless the caller sets it.
+ * - `maxRetriesPerRequest: null`: a command waits through an outage instead of failing after 20 retries.
+ * - `socketTimeout`: a network can drop a connection without closing it, and Linux can hold such a socket for 15 minutes.
+ *   After 30 s without an answer, ioredis reconnects and sends the unanswered commands again. An idle connection is not affected.
+ */
+const DEFAULTS = {
+  maxRetriesPerRequest: null,
+  socketTimeout: 30_000,
+} as const satisfies RedisOptions;
+
+/**
+ * Opens an ioredis client that recovers on its own: a command waits through an outage, and a socket that stops answering is replaced after 30 s.
+ * Options passed in win, including `maxRetriesPerRequest` and `socketTimeout`. `overrides` win over both, for an adapter that needs a setting on one client.
  * A URL that does not parse throws a `TypeError` with code `ERR_INVALID_URL` that does not hold the URL.
  */
 export function openRedis(
@@ -33,19 +44,19 @@ export function openRedis(
 function newClient(redis: RedisConnection, overrides: RedisOptions): Redis {
   if (typeof redis === 'string') {
     return new Redis(redis, {
-      maxRetriesPerRequest: null,
+      ...DEFAULTS,
       ...overrides,
     } as ConstructorOptions);
   }
   if (isUrlWithOptions(redis)) {
     return new Redis(redis.url, {
-      maxRetriesPerRequest: null,
+      ...DEFAULTS,
       ...redis.options,
       ...overrides,
     } as ConstructorOptions);
   }
   return new Redis({
-    maxRetriesPerRequest: null,
+    ...DEFAULTS,
     ...redis,
     ...overrides,
   } as ConstructorOptions);

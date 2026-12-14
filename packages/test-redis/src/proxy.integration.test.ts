@@ -136,6 +136,18 @@ describe.skipIf(!process.env.REDIS_URL)('RedisProxy', () => {
     await until(() => made.status === 'ready');
   });
 
+  it('strand silences open connections for good and passes new ones', async () => {
+    const stuck = client();
+    await stuck.ping();
+    proxy.strand();
+    const done = settled(stuck.ping());
+    expect(await client().ping()).toBe('PONG');
+    await proxy.restore();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(done()).toBe(false);
+    expect(stuck.status).toBe('ready');
+  });
+
   it('sockets counts the proxy sockets on both sides', async () => {
     const made = client();
     await made.ping();

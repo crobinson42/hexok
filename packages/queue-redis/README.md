@@ -49,7 +49,7 @@ A queue reads every subscription over two connections, however many subscription
 - `subscribe()` reads once, for entries already waiting. A topic subscribed during a doorbell read joins the next read, within `blockMs`, and the entries added in that gap ring at once.
 - Every `visibilityMs / 2`, each subscription also reads without a ring. That catches an entry the doorbell missed, such as one in a stream deleted and created again with ids below the last one the doorbell saw.
 - Groups, consumers, the heartbeat, `XAUTOCLAIM`, `maxDeliveries`, and quarantine stay per subscription.
-- ioredis applies `commandTimeout` to blocking reads, so the doorbell connection drops it. Every other command, group reads included, keeps it.
+- The doorbell sets its own timeouts from `blockMs`. A `commandTimeout`, `blockingTimeout`, or `socketTimeout` you set applies only to the commands connection, so it does not need to allow for `blockMs`.
 
 While idle, a queue sends one `XREAD` every `blockMs`, one promote script every `promoteMs`, and, per subscription, one `XAUTOCLAIM` and one `XREADGROUP` every `visibilityMs / 2`.
 
@@ -168,7 +168,8 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 - During `start()`, ioredis retries, and each failed attempt is logged. Connection errors do not reject `start()`, so an app that boots before Redis waits for it. Set `startTimeoutMs` to fail instead.
 - If `retryStrategy` gives up after `start()`, the connection ends and is logged at `error`. `state` stays `ready` and commands fail until `stop()` and `start()`. The default `retryStrategy` never gives up.
 - During an outage, ioredis holds commands such as `XADD` and the group create in its offline queue. They wait for Redis. On `stop()`, a command queued that way rejects with `StoppedBeforeReply`.
-- When a connection closes, ioredis sends the doorbell's read again once it reconnects, so the doorbell resumes without a restart. A test proves it for a dropped connection and for an outage that refuses connections and then recovers. Until the reconnect, the read does not settle, so `stop()`, and `unsubscribe()` of the last subscription, end it themselves. On a connection that stops answering without closing, the read waits until the socket fails. The read each subscription runs every `visibilityMs / 2` goes on the commands connection, so entries still arrive while that connection answers.
+- When a connection closes, ioredis sends the doorbell's read again once it reconnects, so the doorbell resumes without a restart. A test proves it for a dropped connection and for an outage that refuses connections and then recovers. Until the reconnect, the read does not settle, so `stop()`, and `unsubscribe()` of the last subscription, end it themselves.
+- A network can drop a connection without closing it. When Redis does not answer a command for 30 seconds, the connection is replaced, the error is logged, and the unanswered commands are sent again. You do not need to set a timeout. Redis may have run a command before the connection went silent, so a publish can be written twice. The doorbell is replaced after `blockMs` plus 10 seconds.
 - `unsubscribe()` stops waiting after `stopTimeoutMs`. When it stops waiting for handlers, it logs at `warn` with reason `timeout` and leaves the consumer for `maintain()`. When it stops waiting for Redis to remove the consumer, it logs an `error`, and `maintain()` removes the consumer later. If Redis runs the late removal, the script still keeps a consumer that owns entries.
 - When the commands connection is not ready, `stop()` and `unsubscribe()` skip removing the consumer and log at `warn` with reason `not_ready`, and `stop()` skips `QUIT` and disconnects. `maintain()` removes a consumer left that way.
 - When Redis is unreachable, the process can stay alive for the ioredis `disconnectTimeout` after `stop()` resolves. That is 2 seconds by default. Set `disconnectTimeout` in the `redis` options to shorten it.
@@ -177,7 +178,7 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 
 | Option | Default | Why |
 | --- | --- | --- |
-| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Every connection uses it, but the doorbell connection drops `commandTimeout`. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
+| `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Every connection uses it, but the doorbell connection sets its own timeouts. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
 | `stopTimeoutMs` | `10000` | How long `stop()` and `unsubscribe()` wait for handlers, consumer removal, and `QUIT`. A handler still running is no longer waited for. It keeps running until the process exits, and its entry is not acked, so another consumer delivers it again after `visibilityMs`. So a stop shorter than `visibilityMs` is safe. |
 | `startTimeoutMs` | unset | Unset, `start()` waits for Redis. Set it under an orchestrator, so `start()` rejects with `StartTimeout` and the process restarts. |
 | `keyPrefix` | `'hexok:queue:'` | Each topic is the stream `<keyPrefix><topic>`. `maintain()` scans this prefix. |

@@ -3748,9 +3748,14 @@ describe('RedisQueue shared reader', () => {
     return doorbell?.calls.filter((call) => call[0] === 'xread') ?? [];
   }
 
-  it('opens one doorbell connection for every subscription, without commandTimeout', async () => {
+  it('opens one doorbell connection for every subscription, with its own deadline in place of the caller timeouts', async () => {
+    const timeouts = {
+      commandTimeout: 500,
+      blockingTimeout: 600,
+      socketTimeout: 700,
+    };
     const { queue } = await started({
-      redis: { host: '127.0.0.1', commandTimeout: 500 },
+      redis: { host: '127.0.0.1', ...timeouts },
     });
     for (const topic of ['jobs', 'mail', 'sms']) {
       for (const group of ['billing', 'audit']) {
@@ -3762,10 +3767,13 @@ describe('RedisQueue shared reader', () => {
     }
     expect(FakeRedis.instances).toHaveLength(2);
     const [commands, doorbell] = FakeRedis.instances;
-    expect(commands?.args[0]).toMatchObject({ commandTimeout: 500 });
+    expect(commands?.args[0]).toMatchObject(timeouts);
+    // The default blockMs, 1000, plus the 10 s grace.
     expect(doorbell?.args[0]).toMatchObject({
       host: '127.0.0.1',
       commandTimeout: undefined,
+      blockingTimeout: undefined,
+      socketTimeout: 11_000,
     });
     // Each topic subscribed after the doorbell's first read joins its next one.
     doorbell?.ring(null);

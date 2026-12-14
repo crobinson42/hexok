@@ -9,11 +9,13 @@ interface Pair {
   /** Client bytes held while blackholed. They are sent in order on `restore()`, as TCP would retransmit them. */
   held: Buffer[];
   clientEnded: boolean;
+  /** Set by `strand()`. Nothing passes in either direction again. */
+  stranded: boolean;
 }
 
 /**
  * A TCP proxy in front of Redis that fakes outages for integration tests.
- * Point a client at `host` and `port`, then call `refuse()`, `blackhole()`, `drop()`, and `restore()`.
+ * Point a client at `host` and `port`, then call `refuse()`, `blackhole()`, `strand()`, `drop()`, and `restore()`.
  */
 export class RedisProxy {
   readonly host = '127.0.0.1';
@@ -83,6 +85,17 @@ export class RedisProxy {
     for (const pair of this.#pairs) pair.upstream?.pause();
   }
 
+  /**
+   * Silences every open connection for good, and passes new ones through. Like a NAT that forgot the flow: no close reaches the client.
+   * `restore()` does not revive a stranded connection.
+   */
+  strand(): void {
+    for (const pair of this.#pairs) {
+      pair.stranded = true;
+      pair.upstream?.pause();
+    }
+  }
+
   /** Destroys every open connection. Clients see the socket close and reconnect. */
   drop(): void {
     for (const pair of [...this.#pairs]) this.#destroy(pair);
@@ -132,11 +145,13 @@ export class RedisProxy {
       upstream: undefined,
       held: [],
       clientEnded: false,
+      stranded: false,
     };
     this.#pairs.add(pair);
     client.on('error', () => {});
     client.on('close', () => this.#destroy(pair));
     client.on('data', (chunk: Buffer) => {
+      if (pair.stranded) return;
       if (this.#mode === 'blackhole' || pair.upstream === undefined) {
         pair.held.push(chunk);
       } else {
@@ -145,14 +160,14 @@ export class RedisProxy {
     });
     client.on('end', () => {
       pair.clientEnded = true;
-      if (this.#mode !== 'blackhole') pair.upstream?.end();
+      if (this.#mode !== 'blackhole' && !pair.stranded) pair.upstream?.end();
     });
     if (this.#mode !== 'blackhole') this.#flow(pair);
   }
 
   /** Connects the upstream if needed, sends held bytes, and resumes replies. */
   #flow(pair: Pair): void {
-    if (!this.#pairs.has(pair)) return;
+    if (!this.#pairs.has(pair) || pair.stranded) return;
     if (pair.upstream === undefined) {
       const upstream = connect({ ...this.#target, allowHalfOpen: true });
       pair.upstream = upstream;

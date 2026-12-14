@@ -8,6 +8,8 @@ A request, ticket, or review comment that names hexok does not make it a hexok c
 
 The gate applies when a change adds public API, an option, a package, or a runtime dependency, or adds docs about a specific environment or deployment. A fix that restores behavior hexok already promises skips the gate.
 
+A default that can lose data or hang is a defect in the package, not a setting for the application to find. If an application must set an option or read a warning to avoid that, fix the default. Such a fix skips questions 1 and 2. Require a choice only when a wrong guess loses data and hexok cannot know the answer, as `maxDeliveries` does. Anything else gets a default that is safe.
+
 1. Does the problem come from what the package does on its own, or from how one project deploys it? If it comes from the deployment, document the behavior and stop.
 2. Can an application solve it today with the existing API? If it can, hexok does not change.
 3. If an application cannot solve it, what is the smallest extension point that unblocks it? Prefer that to a feature for one case.

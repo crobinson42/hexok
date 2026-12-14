@@ -71,6 +71,7 @@ export type MaintainRun = <T>(
 
 interface MaintainInput {
   readonly run: MaintainRun;
+  /** A key that is the prefix alone holds each topic's saved choice. A scan skips it. */
   readonly keyPrefix: string;
   /** Delayed sets are not streams. A scan skips them when `keyPrefix` also covers them. */
   readonly delayedPrefix: string;
@@ -136,7 +137,8 @@ export async function maintainStreams(
   const keys = input.options.topics
     ? input.options.topics.map((topic) => `${input.keyPrefix}${topic}`)
     : (await scanKeys(input.run, input.keyPrefix)).filter(
-        (key) => !key.startsWith(input.delayedPrefix),
+        (key) =>
+          key !== input.keyPrefix && !key.startsWith(input.delayedPrefix),
       );
   for (const key of keys) {
     await processKey(input, report, key, now);

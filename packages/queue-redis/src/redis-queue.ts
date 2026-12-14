@@ -40,15 +40,22 @@ import {
   parkedError,
 } from './park.js';
 import {
+  type CleanTopicReport,
+  cleanTopic,
+  encodeRetention,
+  type KeepUnfinishedFor,
+  promoteDue,
+} from './retention.js';
+import {
   ackDeleted,
   addDelayed,
   delayedMember,
-  promoteDue,
   releaseConsumer,
   retryLater,
 } from './scripts.js';
 
 export type {
+  KeepUnfinishedFor,
   RedisQueueMaintainOptions,
   RedisQueueMaintainReport,
   RedisQueueMaintainSkipReason,
@@ -57,6 +64,12 @@ export type {
 
 export interface RedisQueueConfig {
   readonly redis: RedisConnection;
+  /**
+   * How long a message waits for every group to finish it: `{ days: 7 }`, `{ hours: 2 }`, or `'forever'`.
+   * A message still unfinished after that is removed and the removal is logged. A delayed message counts from its due time.
+   * It takes effect when this process publishes. Redis keeps it for the topic, so a process that only subscribes follows its publisher.
+   */
+  readonly keepUnfinishedFor: KeepUnfinishedFor;
   readonly keyPrefix?: string;
   /** Each topic's delayed entries are the sorted set `<delayedPrefix><topic>`. Default `'hexok:queue-delayed:'`. */
   readonly delayedPrefix?: string;
@@ -66,14 +79,11 @@ export interface RedisQueueConfig {
   readonly batch?: number;
   /** How long one doorbell `XREAD` blocks before it reads again. A topic subscribed during a read joins the next one. Default 1000. */
   readonly blockMs?: number;
-  readonly maxLen?: number;
-  /** Entries older than this are trimmed from the topics this instance published to. The trim is approximate, so older entries can stay. Default one day. */
-  readonly retentionMs?: number;
   /**
-   * Which streams this instance age-trims. `'published'`, the default, trims only topics it published to, so a consumer never shortens a stream it does not own.
-   * `false` never age-trims. `MAXLEN ~` on `XADD` applies either way.
+   * About the most entries a topic this process publishes to may hold. Past it, each publish deletes the oldest entries, finished or not, and the queue logs an error.
+   * Unset, only `keepUnfinishedFor` bounds the messages that wait.
    */
-  readonly trim?: 'published' | false;
+  readonly maxLen?: number;
   /**
    * How long `stop()` and `unsubscribe()` wait for handlers, consumer release, and `QUIT`. Default 10000.
    * A handler still running is no longer waited for. It keeps running until the process exits, and its entry is not acked,
@@ -184,10 +194,17 @@ const MAX_KEPT_CONSUMERS = 1000;
 /** How many delayed entries one promote run moves at most. */
 const PROMOTE_MAX = 1000;
 
-/** A promote run never fills a stream past this share of `maxLen`, so `MAXLEN ~` does not trim entries it just moved. */
-const BACK_PRESSURE = 0.9;
+/** How often each process cleans the topics it publishes or subscribes to. */
+const CLEAN_MS = 60_000;
 
-/** How long promote runs find the stream at its mark before the queue logs it, and how often it logs again. */
+/** A publisher also cleans a topic after this many publishes, so a busy topic does not wait a minute. */
+const CLEAN_EVERY = 1000;
+
+/** How many waiting messages are worth a warning, and how often the queue repeats it. */
+const WAITING_WARN = 10_000;
+const WAITING_LOG_MS = 3_600_000;
+
+/** How long promote runs find the stream at its mark before the queue logs it, and how often it logs that or a full stream again. */
 const HELD_LOG_MS = 60_000;
 
 /**
@@ -348,16 +365,23 @@ export class RedisQueue extends Adapter(Queue) {
   readonly #stopTimeoutMs: number;
   readonly #batch: number;
   readonly #blockMs: number;
-  readonly #maxLen: number;
-  readonly #retentionMs: number;
-  readonly #trimEnabled: boolean;
+  readonly #maxLen: number | undefined;
+  /** This process's choice, as Redis stores it. */
+  readonly #retention: string;
   readonly #encode: (payload: unknown) => string;
   readonly #decode: (raw: string) => unknown;
   readonly #logger: LogSink;
   readonly #quarantine: ParkSink | undefined;
   readonly #lifecycle: RedisLifecycle<Clients>;
-  #trimTimer: ReturnType<typeof setInterval> | undefined;
-  readonly #published = new Set<string>();
+  #cleanTimer: ReturnType<typeof setInterval> | undefined;
+  /** A slow run would otherwise overlap the next. */
+  #cleaning = false;
+  /** When `start()` finished, on this process's monotonic clock. */
+  #startedAt = 0;
+  /** Topics this process published to since `start()`, and how many publishes since it last cleaned each. */
+  readonly #published = new Map<string, number>();
+  /** When each warning about a topic was last logged. */
+  readonly #loggedAt = new Map<string, number>();
   #kept: RedisQueueKeptConsumer[] = [];
   readonly #subs = new Map<string, Subscription>();
   /** Subscribed topics by stream key. */
@@ -371,6 +395,13 @@ export class RedisQueue extends Adapter(Queue) {
 
   constructor(config: RedisQueueConfig) {
     super();
+    for (const name of ['retentionMs', 'trim'] as const) {
+      if (Reflect.get(config, name) === undefined) continue;
+      throw new Error(
+        `queue: ${name} was removed in 4.0. keepUnfinishedFor says how long a message waits, and finished messages are removed for you.`,
+      );
+    }
+    this.#retention = encodeRetention(config.keepUnfinishedFor, config.maxLen);
     this.#redis = config.redis;
     this.#keyPrefix = config.keyPrefix ?? 'hexok:queue:';
     this.#delayedPrefix = config.delayedPrefix ?? 'hexok:queue-delayed:';
@@ -379,9 +410,7 @@ export class RedisQueue extends Adapter(Queue) {
     this.#stopTimeoutMs = config.stopTimeoutMs ?? 10_000;
     this.#batch = config.batch ?? 10;
     this.#blockMs = config.blockMs ?? 1000;
-    this.#maxLen = config.maxLen ?? 10_000;
-    this.#retentionMs = config.retentionMs ?? 86_400_000;
-    this.#trimEnabled = config.trim !== false;
+    this.#maxLen = config.maxLen;
     this.#encode = config.encode ?? encodeJson;
     this.#decode = config.decode ?? decodeJson;
     this.#logger = config.logger ?? consoleSink;
@@ -409,10 +438,12 @@ export class RedisQueue extends Adapter(Queue) {
       () => ({ commands: openRedis(this.#redis) }),
       () => {
         this.#kept = [];
-        if (!this.#trimEnabled) return;
-        this.#trimTimer = setInterval(() => {
-          void this.#trimAll();
-        }, 60_000);
+        this.#startedAt = performance.now();
+        this.#published.clear();
+        this.#loggedAt.clear();
+        this.#cleanTimer = setInterval(() => {
+          void this.#cleanAll();
+        }, CLEAN_MS);
       },
     );
   }
@@ -441,17 +472,11 @@ export class RedisQueue extends Adapter(Queue) {
       delayMs > 0
         ? await this.#publishLater(topic, payload, encoded, sensitive, delayMs)
         : await this.#publishNow(topic, payload, encoded, sensitive);
-    if (!this.#trimEnabled) return id;
-    this.#published.add(topic);
-    try {
-      await this.#trim(topic);
-    } catch (error) {
-      this.#logFailure(error, 'XTRIM', {
-        adapter: ADAPTER,
-        connection: 'commands',
-        topic,
-      });
-    }
+    // The first publish saves this process's choice for the topic. The count restarts first, so one of many concurrent publishes cleans.
+    const published = this.#published.get(topic);
+    const due = published === undefined || published + 1 >= CLEAN_EVERY;
+    this.#published.set(topic, due ? 0 : published + 1);
+    if (due) await this.#clean(topic);
     return id;
   }
 
@@ -468,7 +493,9 @@ export class RedisQueue extends Adapter(Queue) {
     let id: string;
     try {
       const written = await this.#lifecycle.run('publish', ({ commands }) =>
-        commands.xadd(key, 'MAXLEN', '~', this.#maxLen, '*', ...fields),
+        this.#maxLen === undefined
+          ? commands.xadd(key, '*', ...fields)
+          : commands.xadd(key, 'MAXLEN', '~', this.#maxLen, '*', ...fields),
       );
       if (typeof written !== 'string') {
         throw new Error('queue: XADD did not return an id');
@@ -655,8 +682,8 @@ export class RedisQueue extends Adapter(Queue) {
 
   override stop(): Promise<void> {
     return this.#lifecycle.stop(async ({ run, signal }) => {
-      clearInterval(this.#trimTimer);
-      this.#trimTimer = undefined;
+      clearInterval(this.#cleanTimer);
+      this.#cleanTimer = undefined;
       const subs = [...this.#subs.values()];
       this.#subs.clear();
       const stopRun: CommandRun = (command) => run('stop', command);
@@ -1348,15 +1375,13 @@ export class RedisQueue extends Adapter(Queue) {
       replies = await this.#lifecycle.run('subscribe', ({ commands }) =>
         promoteDue(
           commands,
+          this.#keyPrefix,
           topics.map((topic) => ({
+            topic: topic.name,
             delayed: topic.delayedKey,
             stream: topic.key,
           })),
-          {
-            maxLen: this.#maxLen,
-            mark: Math.floor(this.#maxLen * BACK_PRESSURE),
-            max: PROMOTE_MAX,
-          },
+          PROMOTE_MAX,
         ),
       );
     } catch (error) {
@@ -1415,25 +1440,101 @@ export class RedisQueue extends Adapter(Queue) {
     }
   }
 
-  async #trim(topic: string): Promise<void> {
-    const minId = `${Date.now() - this.#retentionMs}-0`;
-    await this.#lifecycle.run('trim', ({ commands }) =>
-      commands.xtrim(this.#key(topic), 'MINID', '~', minId),
-    );
+  /** Cleans every topic this process published or subscribes to. The choice is in Redis, so a subscriber cleans a topic whose publisher is gone. */
+  async #cleanAll(): Promise<void> {
+    if (this.#cleaning) return;
+    this.#cleaning = true;
+    try {
+      const subscribed = [...this.#topics.values()].map((topic) => topic.name);
+      for (const topic of new Set([...this.#published.keys(), ...subscribed])) {
+        await this.#clean(topic);
+      }
+    } finally {
+      this.#cleaning = false;
+    }
   }
 
-  async #trimAll(): Promise<void> {
-    for (const topic of this.#published) {
-      try {
-        await this.#trim(topic);
-      } catch (error) {
-        this.#logFailure(error, 'XTRIM', {
-          adapter: ADAPTER,
-          connection: 'commands',
-          topic,
-        });
-      }
+  /** Saves this process's choice when it publishes to the topic, then removes what the saved choice says to. A failure is logged. */
+  async #clean(topic: string): Promise<void> {
+    const stream = this.#key(topic);
+    const fields = { adapter: ADAPTER, connection: 'commands', topic };
+    try {
+      const report = await this.#lifecycle.run('clean', ({ commands }) =>
+        cleanTopic(
+          commands,
+          {
+            stream,
+            delayed: this.#delayedKey(topic),
+            settings: this.#keyPrefix,
+          },
+          {
+            topic,
+            publisher: this.#published.has(topic)
+              ? {
+                  retention: this.#retention,
+                  startedMsAgo: performance.now() - this.#startedAt,
+                }
+              : undefined,
+            subscribed: this.#topics.has(stream),
+          },
+        ),
+      );
+      this.#logReport(topic, report, fields);
+    } catch (error) {
+      this.#logFailure(error, 'cleanup script', fields);
     }
+  }
+
+  #logReport(
+    topic: string,
+    report: CleanTopicReport,
+    fields: Record<string, unknown>,
+  ): void {
+    if (report.replaced !== undefined) {
+      this.#logger.warn(
+        'queue: another publisher of this topic has a different keepUnfinishedFor or maxLen. The most recently started one is used.',
+        { ...fields, previous: report.replaced, current: this.#retention },
+      );
+    }
+    if (report.lost > 0 || report.lostDelayed > 0) {
+      this.#logger.warn(
+        'queue: removed messages that were not finished within keepUnfinishedFor',
+        {
+          ...fields,
+          removed: report.lost,
+          removedDelayed: report.lostDelayed,
+          groups: report.behind,
+        },
+      );
+    }
+    if (report.capped && this.#logDue(`capped:${topic}`, HELD_LOG_MS)) {
+      this.#logger.error(
+        new Error(
+          'queue: the topic is at maxLen, and each publish deletes messages that are not finished',
+        ),
+        { ...fields, group: report.slowest },
+      );
+    }
+    if (
+      report.waiting >= WAITING_WARN &&
+      this.#logDue(`waiting:${topic}`, WAITING_LOG_MS)
+    ) {
+      this.#logger.warn(
+        report.slowest === undefined
+          ? 'queue: messages are waiting on a topic that has no subscriber'
+          : 'queue: many messages are waiting for a group to finish them',
+        { ...fields, waiting: report.waiting, group: report.slowest },
+      );
+    }
+  }
+
+  /** Whether a repeated warning is due. It counts the warning as logged when it is. */
+  #logDue(name: string, everyMs: number): boolean {
+    const now = Date.now();
+    const last = this.#loggedAt.get(name);
+    if (last !== undefined && now - last < everyMs) return false;
+    this.#loggedAt.set(name, now);
+    return true;
   }
 
   /**

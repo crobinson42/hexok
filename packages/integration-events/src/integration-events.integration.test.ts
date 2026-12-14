@@ -55,7 +55,11 @@ describe.skipIf(!redis)('integration events over RedisQueue', () => {
   });
 
   async function product(keyPrefix: string): Promise<RedisQueue> {
-    const queue = new RedisQueue({ redis, keyPrefix });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis,
+      keyPrefix,
+    });
     queues.push(queue);
     await queue.start();
     return queue;

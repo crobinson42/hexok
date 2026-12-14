@@ -7,7 +7,10 @@ The adapter class is closed. Its fields and helpers are private. Wrap it in your
 ```ts
 import { RedisQueue } from '@hexok/queue-redis';
 
-const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+const queue = new RedisQueue({
+  redis: 'redis://127.0.0.1:6379',
+  keepUnfinishedFor: { days: 7 },
+});
 await queue.start();
 await queue.subscribe('emails', {
   consumerGroup: 'mailer',
@@ -20,9 +23,11 @@ await queue.publish('emails', { to: 'ada@example.com' });
 await queue.stop();
 ```
 
+`keepUnfinishedFor` says how long a message waits for a subscriber to finish it. Pass `{ days: 7 }`, `{ hours: 2 }`, or `'forever'`. See [How long messages stay](#how-long-messages-stay).
+
 ## Guarantees
 
-Delivery is at least once while the entry is in the stream. A message can reach a handler more than once, so make handlers idempotent. Trimming can remove an entry that no group has read, and that message is lost. See [Trimming](#trimming).
+Delivery is at least once while the entry is in the stream. A message can reach a handler more than once, so make handlers idempotent. A message is removed unfinished only when `keepUnfinishedFor` passes, or when the topic is at a `maxLen` you set. Both are logged.
 
 - An entry is acked with `XACK` only after its handler returns `'ack'`, `'drop'`, or nothing.
 - An entry whose handler throws or returns `'retry'` stays pending, until `deliveries` reaches `maxDeliveries`. A thrown error follows the subscription's `onError`, which defaults to `'retry'`. `'ack'`, `void`, and `'drop'` still acknowledge on the last delivery. A retry at the ceiling is acknowledged. It is not a handler `'drop'`.
@@ -36,7 +41,7 @@ Delivery is at least once while the entry is in the stream. A message can reach 
 - A handler that finishes while `stop()` or `unsubscribe()` waits is acked. Once they stop waiting, a handler that returns does not `XACK`. Its entry stays pending for another consumer.
 - A consumer is never deleted while it owns a pending entry. Deleting it would drop those entries from the group, and no consumer could reclaim them.
 - When a group is deleted under a subscription, a read and `XAUTOCLAIM` recreate it. A failed recreate is logged, and the subscription's reads back off.
-- A pending entry deleted from the stream, by trim or `XDEL`, is acked. Redis 7 drops it in `XAUTOCLAIM`. Redis 6.2 returns it as `nil` and keeps it pending, so the queue acks the consumer's pending entries that are gone from the stream.
+- A pending entry deleted from the stream, by a cleanup or `XDEL`, is acked. Redis 7 drops it in `XAUTOCLAIM`. Redis 6.2 returns it as `nil` and keeps it pending, so the queue acks the consumer's pending entries that are gone from the stream.
 
 ### Reads
 
@@ -58,11 +63,10 @@ While idle, a queue sends one `XREAD` every `blockMs`, one promote script every 
 `publish(topic, payload, { delayMs })` adds the entry to the sorted set `<delayedPrefix><topic>`, scored with its due time on the Redis clock, and resolves the member's id. It does not `XADD`. A script reads Redis `TIME`, so a publisher whose clock is ahead cannot make an entry due early. Omitted or 0 publishes now.
 
 - A member is a random id, the `sensitive` flag, the group of a retry, and the encoded payload, so two identical payloads stay two entries.
-- While it has a subscription, a queue runs one script every `promoteMs` for all its subscribed topics. For each topic it moves due members into the stream with `XADD … MAXLEN ~`, oldest first, at most 1,000 a run. Due is measured on the Redis clock. A due entry reaches a free slot within `promoteMs` plus a round trip.
+- While it has a subscription, a queue runs one script every `promoteMs` for all its subscribed topics. For each topic it moves due members into the stream with `XADD`, oldest first, at most 1,000 a run. Due is measured on the Redis clock. A due entry reaches a free slot within `promoteMs` plus a round trip.
 - The script is atomic, so two processes promoting the same topic move each member once. A key of the wrong type fails only its own topic, and that failure is logged.
-- A run never fills the stream past 90% of `maxLen`, and skips while the stream is at that mark, so `MAXLEN ~` does not trim the entries it moves. `XLEN` counts acknowledged entries until the age trim removes them. Size `maxLen` and `retentionMs` so a busy stream stays under the mark, or delayed entries wait. The queue logs an error after promote runs have found the stream at its mark for one minute, and again every minute it stays there.
-- With `trim: false`, or on a topic no running instance publishes to, nothing removes acknowledged entries, so a stream at its mark stays there. Run `maintain({ retentionMs })` on such a topic.
-- Only a queue that subscribes to a topic promotes it. A delayed entry on a topic with no running subscriber waits in its set. It survives every restart, because it lives in Redis.
+- On a topic whose publisher set `maxLen`, a run never fills the stream past 90% of it, and skips while the stream is at that mark, so the cap does not delete the entries it moves. The queue logs an error after promote runs have found the stream at its mark for one minute, and again every minute it stays there.
+- Only a queue that subscribes to a topic promotes it. A delayed entry on a topic with no running subscriber waits in its set. It survives every restart, because it lives in Redis. `keepUnfinishedFor` counts from its due time.
 
 ### Retry results
 
@@ -75,13 +79,30 @@ A handler may return `{ retryInMs, payload? }`. One script acks the entry and ad
 - Once `stop()` or `unsubscribe()` stops waiting, a handler that returns a retry result runs no script. Its entry stays pending for another consumer.
 - A failed script is logged. The entry stays pending and is delivered again after `visibilityMs`.
 
-### Trimming
+### How long messages stay
 
-Trimming can lose entries. `XADD` trims with `MAXLEN ~` only. Age trim is a separate `XTRIM MINID` after each publish and every minute, on the topics this instance published to. Both may delete entries that are pending or not yet delivered. Both are approximate (`~`). Redis removes whole nodes of entries, and an old entry that shares a node with a newer one stays. A quiet stream can keep entries well past `retentionMs`. `maintain({ retentionMs })` trims the same way.
+The publisher decides, Redis remembers, and subscribers follow.
 
-A consumer does not trim. A queue that only subscribes to a topic never trims that stream, so the publisher's retention decides how long entries stay. A stream with no running publisher is not age-trimmed. Run `maintain({ retentionMs })` for that.
+| Message | Stays |
+| --- | --- |
+| Finished by every group | Up to a day, and about the newest 10,000, so a group added later sees recent history. A large backlog can shorten it. |
+| Not finished by every group | Until `keepUnfinishedFor` passes. Then it is removed, and a warning names the topic, the count, and the groups that were behind. |
+| On a topic with no group | The same as not finished. |
+| Delayed | Until it is due. `keepUnfinishedFor` counts from then, for an entry that no running subscriber moves into the stream. |
 
-There is no dead-letter stream. An optional `quarantine` sink parks a failed encode or `XADD`, a missing payload, a decode failure, and a give-up. A parked deliver record has `source: 'queue'`, `operation: 'deliver'`, and `subject` `topic:id`. Those three fields are the same for a missing payload, a decode failure, and a give-up. A give-up is the one whose error message is `queue: deliveries exhausted`, with `attempts` set to the count. A sensitive give-up parks no payload. A handler `'drop'` is not parked. Without a durable sink, acknowledging a give-up discards the entry. Quarantine has no replay method. A republish is a new entry, so its delivery count starts at 1. Trim can still delete a pending entry. The ceiling does not protect against that. An encode failure rejects `publish` and does not call `XADD`. A failed age trim is logged and still resolves `publish` with the stream id. A missing payload or a decode failure is acked after it is parked.
+- `keepUnfinishedFor` takes effect when a process publishes. The first publish to a topic saves it in the hash at `keyPrefix`, one field per topic. A process that only subscribes uses the saved choice and not its own.
+- When two publishers of a topic pass different choices, the most recently started one is used, and it logs a warning.
+- With no saved choice, nothing is removed. A topic written only by 3.x publishers has none.
+- Every process cleans the topics it publishes or subscribes to once a minute, so a topic is cleaned after its publisher is gone. A publisher also cleans on its first publish and every 1,000 publishes. One script finds the oldest unfinished entry and removes what is allowed in one step. A failure is logged and does not fail the publish.
+- A shorter `keepUnfinishedFor` applies to messages that already wait.
+- An abandoned group holds every message until the limit. With `'forever'`, it holds them until you destroy the group, with `maintain({ dropIdleGroups })` or `XGROUP DESTROY`.
+- Messages that wait use Redis memory. 10 messages a second of 2 KB, with nothing finishing them, is about 13 GB in 7 days. The queue warns when 10,000 or more wait on a topic, and again every hour.
+
+`maxLen` caps a topic when memory matters more than the messages. Past it, each publish deletes the oldest entries, finished or not, and the queue logs an error at most once a minute while unfinished ones are deleted. The cap is approximate. It is off by default.
+
+### Quarantine
+
+There is no dead-letter stream. An optional `quarantine` sink parks a failed encode or `XADD`, a missing payload, a decode failure, and a give-up. A parked deliver record has `source: 'queue'`, `operation: 'deliver'`, and `subject` `topic:id`. Those three fields are the same for a missing payload, a decode failure, and a give-up. A give-up is the one whose error message is `queue: deliveries exhausted`, with `attempts` set to the count. A sensitive give-up parks no payload. A handler `'drop'` is not parked. Without a durable sink, acknowledging a give-up discards the entry. Quarantine has no replay method. A republish is a new entry, so its delivery count starts at 1. An entry that `keepUnfinishedFor` or `maxLen` removes is not parked. An encode failure rejects `publish` and does not call `XADD`. A missing payload or a decode failure is acked after it is parked.
 
 ## Lifecycle
 
@@ -150,7 +171,11 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 | A failed doorbell `XREAD` or `XREVRANGE` | `error` | `adapter`, `connection` |
 | A failed promote script | `error` | `adapter`, `connection`, and `topic` when one topic's keys failed |
 | Delayed entries held at the back-pressure mark for a minute, then every minute | `error` | `adapter`, `connection`, `topic`, `heldMs` |
-| A failed age trim, after a publish or on the minute | `error` | `adapter`, `connection`, `topic` |
+| A failed cleanup script, after a publish or on the minute | `error` | `adapter`, `connection`, `topic` |
+| Unfinished messages removed after `keepUnfinishedFor` | `warn` | `adapter`, `connection`, `topic`, `removed`, `removedDelayed`, `groups` |
+| 10,000 or more messages wait, then every hour | `warn` | `adapter`, `connection`, `topic`, `waiting`, at least how many, and `group`, the one furthest behind |
+| A topic at `maxLen` deletes unfinished messages, at most once a minute | `error` | `adapter`, `connection`, `topic`, `group` |
+| Another publisher's choice was replaced by a different one | `warn` | `adapter`, `connection`, `topic`, `previous`, `current` |
 | A background command that `stop()` cut short | `warn` | the failed command's fields, plus `code` |
 | `stop()` or `unsubscribe()` kept a consumer | `warn` | `adapter`, `connection`, `topic`, `group`, `consumer`, `reason` |
 | `unsubscribe()` stopped waiting for Redis to remove the consumer | `error` | `adapter`, `connection`, `topic`, `group` |
@@ -179,17 +204,16 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 | Option | Default | Why |
 | --- | --- | --- |
 | `redis` | required | A URL, ioredis options, or `{ url, options }`, where what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Every connection uses it, but the doorbell connection sets its own timeouts. `maxRetriesPerRequest` is `null`, so a command waits through an outage. Options you pass win. |
+| `keepUnfinishedFor` | required | `{ days: 7 }`, `{ hours: 2 }`, or `'forever'`. How long a message waits for every group to finish it. It takes effect when this process publishes. See [How long messages stay](#how-long-messages-stay). |
 | `stopTimeoutMs` | `10000` | How long `stop()` and `unsubscribe()` wait for handlers, consumer removal, and `QUIT`. A handler still running is no longer waited for. It keeps running until the process exits, and its entry is not acked, so another consumer delivers it again after `visibilityMs`. So a stop shorter than `visibilityMs` is safe. |
 | `startTimeoutMs` | unset | Unset, `start()` waits for Redis. Set it under an orchestrator, so `start()` rejects with `StartTimeout` and the process restarts. |
-| `keyPrefix` | `'hexok:queue:'` | Each topic is the stream `<keyPrefix><topic>`. `maintain()` scans this prefix. |
+| `keyPrefix` | `'hexok:queue:'` | Each topic is the stream `<keyPrefix><topic>`. `maintain()` scans this prefix. The key that is the prefix alone holds each topic's saved `keepUnfinishedFor`. |
 | `delayedPrefix` | `'hexok:queue-delayed:'` | Each topic's delayed entries are the sorted set `<delayedPrefix><topic>`. The default is outside `keyPrefix`, and `maintain()` skips these keys when a custom `keyPrefix` covers them. |
 | `promoteMs` | `1000` | How often the queue moves due delayed entries of every subscribed topic into their streams, in one script. |
 | `visibilityMs` | `30000` | How long an entry stays with a consumer that stopped heartbeating. After it, `XAUTOCLAIM` delivers it again. |
 | `batch` | `10` | The most entries one `XREADGROUP` or `XAUTOCLAIM` asks for. A call asks for fewer when fewer slots are free. |
 | `blockMs` | `1000` | How long one doorbell `XREAD` blocks before it reads again. A topic subscribed during a read joins the next one. |
-| `maxLen` | `10000` | The approximate `MAXLEN ~` cap per stream, applied on `XADD`. It keeps memory bounded. |
-| `retentionMs` | `86400000` | Entries older than this are trimmed with `XTRIM MINID ~`, after each publish and every minute, on the topics this instance published to. One day by default. `maintain()` does not use it. |
-| `trim` | `'published'` | `'published'` age-trims only topics this instance published to. `false` never age-trims, and `MAXLEN ~` on `XADD` still applies. |
+| `maxLen` | unset | About the most entries a topic may hold. Past it, each publish deletes the oldest, finished or not. |
 | `encode` | `JSON.stringify` | Turns a payload into the `payload` field. |
 | `decode` | `JSON.parse` | Turns the `payload` field back. A bad entry throws `queue: entry is not JSON` and does not include the text. A failure parks the entry and acks it. |
 | `logger` | the console, `warn` and `error` only | A structural `LogSink`. `@hexok/logger` and `console` fit it. Pass a `NoopLogger` from `@hexok/logger` to print nothing. |
@@ -204,15 +228,16 @@ Unset, `start()` waits for Redis, which suits compose-style boot. Set it under a
 This is the least-privilege user for this adapter. Replace `CHANGE_ME`.
 
 ```text
-ACL SETUSER hexok-queue on >CHANGE_ME resetchannels ~hexok:queue:* ~hexok:queue-delayed:* -@all +xadd +xtrim +zadd +xgroup|create +xgroup|delconsumer +xgroup|destroy +xread +xrevrange +xreadgroup +xack +xpending +xclaim +xautoclaim +xinfo|stream +xinfo|groups +xinfo|consumers +xrange +xlen +zrangebyscore +zrem +exists +eval +scan +time +del +info +client|setinfo
+ACL SETUSER hexok-queue on >CHANGE_ME resetchannels ~hexok:queue:* ~hexok:queue-delayed:* -@all +xadd +xtrim +zadd +xgroup|create +xgroup|delconsumer +xgroup|destroy +xread +xrevrange +xreadgroup +xack +xpending +xclaim +xautoclaim +xinfo|stream +xinfo|groups +xinfo|consumers +xrange +xlen +zrangebyscore +zremrangebyscore +zrem +hget +hset +exists +eval +scan +time +del +info +client|setinfo
 ```
 
 The key patterns follow `keyPrefix` and `delayedPrefix`. Scripts run with this user's rights, so the commands they send are listed too.
 
 | Used by | Rules |
 | --- | --- |
-| `publish()` | `+xadd`, `+eval +time +zadd` with `delayMs`, and `+xtrim` unless `trim` is `false` |
-| The promote script, while any subscription runs | `+eval +xlen +time +zrangebyscore +xadd +zrem` |
+| `publish()` | `+xadd`, and `+eval +time +zadd` with `delayMs` |
+| The cleanup script, in a process that publishes or subscribes | `+eval +time +hget +hset +exists +xinfo\|groups +xpending +xrange +xrevrange +xlen +xtrim +zremrangebyscore`, and `+xinfo\|consumers +xgroup\|delconsumer` in one that subscribes |
+| The promote script, while any subscription runs | `+eval +hget +xlen +time +zrangebyscore +xadd +zrem` |
 | The retry script, for a `{ retryInMs }` result | `+eval +xack +time +zadd` |
 | `subscribe()`, reads, and acks | `+xgroup\|create +xrevrange +xreadgroup +xack +xpending +xclaim +xautoclaim` |
 | The doorbell | `+xread +xrevrange` |
@@ -232,7 +257,7 @@ An integration test runs this line as a real user and fails if `ACL LOG` records
 
 ### AOF and the default user
 
-With AOF on, Redis writes a script that makes more than one write as a `MULTI`/`EXEC` block. When Redis loads the AOF on restart, it checks each `EXEC` against the rules of the `default` user, even when that user is `off`. The promote script (`XADD` and `ZREM`) and the retry script (`XACK` and `ZADD`) make more than one write. If `default` lacks the rules, Redis drops their writes since the last AOF rewrite. A promoted entry returns to its delayed set and is promoted again, so a handler can receive it twice. A retried entry loses its replacement, stays pending, and is delivered again after `visibilityMs`. Redis logs each dropped block at startup with `NOPERM ACLs rules changed between the moment the transaction was accumulated and the EXEC call`.
+With AOF on, Redis writes a script that makes more than one write as a `MULTI`/`EXEC` block. When Redis loads the AOF on restart, it checks each `EXEC` against the rules of the `default` user, even when that user is `off`. The promote script (`XADD` and `ZREM`), the retry script (`XACK` and `ZADD`), and the cleanup script make more than one write. If `default` lacks the rules, Redis drops their writes since the last AOF rewrite. A promoted entry returns to its delayed set and is promoted again, so a handler can receive it twice. A retried entry loses its replacement, stays pending, and is delivered again after `visibilityMs`. A lost cleanup runs again. Redis logs each dropped block at startup with `NOPERM ACLs rules changed between the moment the transaction was accumulated and the EXEC call`.
 
 Give `default` the rules and keep it off:
 
@@ -246,8 +271,8 @@ An `off` user cannot log in, so the rules grant no connection any access.
 
 `publish(topic, payload, { sensitive: true })` adds a `sensitive` field to the entry. Other entries are unchanged. The handler still gets the payload. `sensitive` covers quarantine and the queue's own errors and logs. It does not encrypt the payload or remove it from Redis:
 
-- An ack does not delete the stream entry. The payload stays until a trim removes the entry, which can be well past `retentionMs`.
-- A delayed entry holds its payload in the delayed set until a promote run moves it to the stream. Without a running subscriber, it stays in the set.
+- An ack does not delete the stream entry. The payload stays until a cleanup removes the entry, up to a day after every group finished it, or when `keepUnfinishedFor` passes if that is sooner.
+- A delayed entry holds its payload in the delayed set until a promote run moves it to the stream. Without a running subscriber, it stays in the set until `keepUnfinishedFor` passes.
 - A `retryInMs` retry is a new entry with its own copy of the payload. The first entry stays in the stream.
 - Removing an entry does not erase it. After an `XDEL` or a trim, its bytes can stay in a stream node that holds other entries, and in persistence files, replicas, and backups.
 
@@ -275,11 +300,11 @@ A parked record's `context` is `{ adapter: 'redis' }`. A `publish()` that reject
 
 ## Maintenance
 
-`maintain()` scans the key prefix. Run it from one cron.
+The queue cleans itself, so no topic needs `maintain()`. Use it to remove abandoned groups and streams, or to see what is stuck. It scans the key prefix.
 
 - `dryRun` defaults to true and does not write. The report lists what a real run would do.
-- `retentionMs` trims each stream in the run to that age. Unset, `maintain()` does not trim. It comes from the call and not from this instance's `retentionMs`, because one cron scans streams that other services publish with their own retention. A cron usually publishes nothing, so limiting the trim to topics it published would trim nothing. Use `topics` to run it on streams that share a retention.
-- `idleConsumerMs` removes `hexok:` consumers idle that long that own no pending entries. A consumer of another client is never removed.
+- `retentionMs` trims each stream in the run to that age, finished or not. It ignores the topic's `keepUnfinishedFor`. Unset, `maintain()` does not trim.
+- `idleConsumerMs` removes `hexok:` consumers idle that long that own no pending entries. A consumer of another client is never removed. A subscribed queue already removes those idle for an hour on its own topics.
 - `dropIdleGroups` destroys a group only when it has no consumers, no pending entries, and a last-delivered id older than `idleMs`. That drops the cursor.
 - `dropIdleStreams` deletes a key only when it has no groups and its last id is older than `idleMs`.
 - `0-0` is never treated as old.
@@ -290,3 +315,14 @@ The report lists what was trimmed, removed, destroyed, and deleted. `trimmed` li
 `maintain()` decides from `XINFO`, and Redis can change before it acts. Each removal is one Lua script that checks again and acts in one step. A consumer is removed only while `XPENDING` shows it owns no entry. A group is destroyed only while it has no consumers and nothing pending. A stream is deleted only while it has no groups and its last id is still old, measured on the Redis clock. What a script keeps, and what another run removed first, is not reported as removed, destroyed, or deleted, and is not logged. `unsubscribe()` and `stop()` use the same consumer script. A consumer kept with pending entries, such as one that returned `'retry'`, is left for `XAUTOCLAIM` or a later `maintain()`.
 
 `stop()` interrupts `maintain()`, which then rejects with the `LifecycleError` code.
+
+## Upgrade from 3.x
+
+1. Add `keepUnfinishedFor` to every `new RedisQueue`. Remove `retentionMs` and `trim`, which now throw.
+2. Remove a `maxLen` that only made room for finished messages. 3.x capped every topic at 10,000. 4.0 has no cap unless you set one.
+3. For a restricted Redis user, add `+hget +hset +zremrangebyscore`, and give a user that only publishes the rules of the cleanup script. Without them, messages are still delivered, but nothing is removed, and an error is logged.
+4. Remove a `maintain({ retentionMs })` cron. It deletes messages that are not finished.
+
+Deploy processes in any order. 3.x and 4.0 read each other's messages. Until the last 3.x process that publishes or subscribes to a topic is gone, its 3.x limits still apply there.
+
+Before a rollback to 3.x, let the backlog drain. A 3.x process trims a topic to its own `maxLen` and age, so it deletes messages that wait past them.

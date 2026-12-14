@@ -138,6 +138,7 @@ describe.skipIf(!redis)('webhooks over RedisQueue', () => {
     config?: WebhooksConfig;
   }) {
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis,
       ...options.prefixes,
       promoteMs: 50,
@@ -224,6 +225,7 @@ class OneEndpoint extends Adapter(WebhookEndpoints) {
   async get() { return endpoint; }
 }
 const queue = new RedisQueue({
+  keepUnfinishedFor: 'forever',
   redis: process.env.REDIS_URL,
   keyPrefix: process.env.KEY_PREFIX,
   delayedPrefix: process.env.DELAYED_PREFIX,

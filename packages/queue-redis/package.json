@@ -1,6 +1,6 @@
 {
   "name": "@hexok/queue-redis",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Redis Streams adapter for the hexok Queue port.",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@hexok/ioredis-lifecycle": "^1.4.0",
+    "@hexok/ioredis-lifecycle": "^1.5.0",
     "@hexok/queue": "^2.0.0",
     "hexok": "^2.2.3",
     "ioredis": "^6"

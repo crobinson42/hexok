@@ -1,5 +1,13 @@
 # @hexok/schedule-coordinator-redis
 
+## 1.2.1
+
+### Patch Changes
+
+- [#86](https://github.com/crobinson42/hexok/pull/86) [`691dbe9`](https://github.com/crobinson42/hexok/commit/691dbe93ccc9d1080f1c539bcc64d2480b29956b) Thanks [@crobinson42](https://github.com/crobinson42)! - Recovers after a Redis failover that leaves the connection to the old primary open. Jobs take their locks on the new primary. Before, every tick failed until the connection closed. It needs `@hexok/ioredis-lifecycle` 1.5.0, so this release raises that range.
+- Updated dependencies [[`691dbe9`](https://github.com/crobinson42/hexok/commit/691dbe93ccc9d1080f1c539bcc64d2480b29956b)]:
+  - @hexok/ioredis-lifecycle@1.5.0
+
 ## 1.2.0
 
 ### Minor Changes

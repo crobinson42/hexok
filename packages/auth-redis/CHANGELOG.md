@@ -1,5 +1,13 @@
 # @hexok/auth-redis
 
+## 0.2.5
+
+### Patch Changes
+
+- [#86](https://github.com/crobinson42/hexok/pull/86) [`691dbe9`](https://github.com/crobinson42/hexok/commit/691dbe93ccc9d1080f1c539bcc64d2480b29956b) Thanks [@crobinson42](https://github.com/crobinson42)! - Recovers after a Redis failover that leaves the connection to the old primary open. Opening a session no longer fails until the connection closes, and a lookup reaches the new primary within 30 seconds. It needs `@hexok/ioredis-lifecycle` 1.5.0, so this release raises that range.
+- Updated dependencies [[`691dbe9`](https://github.com/crobinson42/hexok/commit/691dbe93ccc9d1080f1c539bcc64d2480b29956b)]:
+  - @hexok/ioredis-lifecycle@1.5.0
+
 ## 0.2.4
 
 ### Patch Changes

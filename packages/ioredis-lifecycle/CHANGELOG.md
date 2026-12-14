@@ -1,5 +1,13 @@
 # @hexok/ioredis-lifecycle
 
+## 1.5.0
+
+### Minor Changes
+
+- [#86](https://github.com/crobinson42/hexok/pull/86) [`691dbe9`](https://github.com/crobinson42/hexok/commit/691dbe93ccc9d1080f1c539bcc64d2480b29956b) Thanks [@crobinson42](https://github.com/crobinson42)! - Clients follow the primary after a failover that leaves their connections open. Before, the old primary stayed connected as a read-only replica: writes failed with `READONLY` until the connection closed, reads returned old data, and pub/sub messages were lost with no error.
+  
+  `openRedis` now sets a `reconnectOnError` that reconnects and sends a refused write again, at most once in 5 seconds. The lifecycle also asks Redis for its role every 30 seconds with `INFO`, and reconnects every client when the primary changed. Each reconnect is logged at `warn`. Your own `reconnectOnError` replaces both, and `null` turns them off.
+
 ## 1.4.0
 
 ### Minor Changes

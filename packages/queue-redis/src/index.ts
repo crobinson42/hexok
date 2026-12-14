@@ -6,6 +6,7 @@ export {
 export { decodeJson, encodeJson } from './codec.js';
 export type { ParkSink } from './park.js';
 export {
+  type KeepUnfinishedFor,
   RedisQueue,
   type RedisQueueConfig,
   type RedisQueueKeptConsumer,

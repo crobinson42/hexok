@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import type { QueueMaxDeliveries, QueueSubscribeOptions } from '@hexok/queue';
 import {
   describeRedisLifecycle,
@@ -11,19 +12,20 @@ import { Redis } from 'ioredis';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ParkInput } from './park.js';
 import { RedisQueue } from './redis-queue.js';
+import { cleanTopic, promoteDue } from './retention.js';
 import {
   ackDeleted,
   addDelayed,
   delayedMember,
   deleteIdleStream,
   destroyIdleGroup,
-  promoteDue,
   releaseConsumer,
   retryLater,
 } from './scripts.js';
 
 describeRedisLifecycle('RedisQueue', ({ redis, stopTimeoutMs }) => {
   const queue = new RedisQueue({
+    keepUnfinishedFor: 'forever',
     redis,
     stopTimeoutMs,
     keyPrefix: `hexok:queue:it:${randomUUID()}:`,
@@ -126,6 +128,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     const proxy = await RedisProxy.start();
     proxies.push(proxy);
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: { host: proxy.host, port: proxy.port, disconnectTimeout: 100 },
       keyPrefix,
       blockMs: 200,
@@ -141,6 +144,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     const name = `hexok-it-${randomUUID()}`;
     const prefix = newPrefix();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: { url, options: { connectionName: name } },
       keyPrefix: prefix,
       blockMs: 200,
@@ -217,6 +221,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
       const blockMs = 200;
       const errors: unknown[] = [];
       const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
         redis: { host: proxy.host, port: proxy.port },
         keyPrefix: newPrefix(),
         blockMs,
@@ -277,6 +282,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     proxies.push(proxy);
     const errors: Array<{ error: unknown; fields: unknown }> = [];
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: {
         host: proxy.host,
         port: proxy.port,
@@ -332,6 +338,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     const prefix = newPrefix();
     // A long block, so the second topic must join the doorbell's next read or be read by subscribe itself.
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       blockMs: 2000,
@@ -363,6 +370,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     const url = process.env.REDIS_URL ?? '';
     const prefix = newPrefix();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       blockMs: 200,
@@ -395,11 +403,11 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     open.push(probe);
     const prefix = `hexok:queue:it:${randomUUID()}:`;
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       visibilityMs: 5000,
       blockMs: 200,
-      retentionMs: 86_400_000,
       stopTimeoutMs: 200,
     });
     queues.push(queue);
@@ -461,6 +469,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     expect(await pending()).toBe(2);
 
     const queue2 = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       visibilityMs: 300,
@@ -486,6 +495,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
 
     const before = await probe.xlen(`${prefix}encoded`);
     const broken = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       encode: () => {
@@ -504,6 +514,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue integration', () => {
     const result = await runQueue(
       `
 const queue = new RedisQueue({
+  keepUnfinishedFor: 'forever',
   redis: process.env.REDIS_URL,
   keyPrefix: process.env.KEY_PREFIX,
 });
@@ -524,6 +535,7 @@ await queue.stop();
     open.push(probe);
     const prefix = `hexok:queue:it:${randomUUID()}:`;
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       blockMs: 200,
@@ -554,7 +566,11 @@ await queue.stop();
     open.push(probe);
     const prefix = `hexok:queue:it:${randomUUID()}:`;
     await probe.set(`${prefix}codes`, 'not a stream');
-    const queue = new RedisQueue({ redis: url, keyPrefix: prefix });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: url,
+      keyPrefix: prefix,
+    });
     queues.push(queue);
     await queue.start();
     const secret = { code: 'SECRET-9999' };
@@ -581,6 +597,7 @@ await queue.stop();
     const result = await runQueue(
       `
 const queue = new RedisQueue({
+  keepUnfinishedFor: 'forever',
   redis: { host: '127.0.0.1', port: 1, disconnectTimeout: 100 },
   // The outage is expected. Anything else on stderr is a crash.
   logger: { debug() {}, info() {}, warn() {}, error() {} },
@@ -603,6 +620,7 @@ await starting;
 const { RedisProxy } = await import('@hexok/test-redis');
 const proxy = await RedisProxy.start();
 const queue = new RedisQueue({
+  keepUnfinishedFor: 'forever',
   redis: { host: proxy.host, port: proxy.port, disconnectTimeout: 100 },
   keyPrefix: process.env.KEY_PREFIX,
   blockMs: 200,
@@ -638,6 +656,7 @@ await proxy.close();
     open.push(probe);
     const prefix = `hexok:queue:it:${randomUUID()}:`;
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       blockMs: 200,
@@ -684,9 +703,9 @@ for (let i = 0; i < count; i += 500) {
   await pipeline.exec();
 }
 const queue = new RedisQueue({
+  keepUnfinishedFor: 'forever',
   redis: process.env.REDIS_URL,
   keyPrefix: process.env.KEY_PREFIX,
-  maxLen: 1e9,
 });
 await queue.start();
 const before = heapUsed();
@@ -725,6 +744,7 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
     open.push(probe);
     const prefix = `hexok:queue:it:${randomUUID()}:`;
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       visibilityMs: 5000,
@@ -758,6 +778,7 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
       await admin.xadd(`${keyPrefix}jobs`, '*', 'payload', String(n));
     }
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: process.env.REDIS_URL ?? '',
       keyPrefix,
       visibilityMs: 1000,
@@ -789,6 +810,7 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
     const keyPrefix = newPrefix();
     const admin = probe();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: process.env.REDIS_URL ?? '',
       keyPrefix,
       blockMs: 200,
@@ -874,6 +896,7 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
     const keyPrefix = newPrefix();
     const admin = probe();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: process.env.REDIS_URL ?? '',
       keyPrefix,
       blockMs: 200,
@@ -896,6 +919,7 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
     await queue.stop();
 
     const maintainer = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: process.env.REDIS_URL ?? '',
       keyPrefix,
     });
@@ -918,6 +942,7 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
     const admin = probe();
     const key = `${keyPrefix}jobs`;
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: process.env.REDIS_URL ?? '',
       keyPrefix,
       blockMs: 200,
@@ -1052,6 +1077,7 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
     const prefix = `hexok:queue:it:${randomUUID()}:`;
     const parked: ParkInput[] = [];
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: url,
       keyPrefix: prefix,
       visibilityMs: 300,
@@ -1108,6 +1134,7 @@ describe.each(recoveryTargets)('RedisQueue recovery on %s', (_name, url) => {
       const keyPrefix = newPrefix();
       const key = `${keyPrefix}jobs`;
       const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
         redis: url ?? '',
         keyPrefix,
         visibilityMs: 300,
@@ -1210,84 +1237,94 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue retention', () => {
   }
 
   async function started(
-    config: Omit<ConstructorParameters<typeof RedisQueue>[0], 'redis'>,
+    config: Partial<ConstructorParameters<typeof RedisQueue>[0]>,
   ): Promise<RedisQueue> {
-    const queue = new RedisQueue({ redis: url, blockMs: 50, ...config });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: url,
+      blockMs: 50,
+      ...config,
+    });
     queues.push(queue);
     await queue.start();
     return queue;
   }
 
-  /** Fires the minute's trim timer. It also fires the subscription timers, as a running minute would. */
-  async function runTrimTimer(): Promise<void> {
+  /** Fires the minute's cleanup timer. It also fires the subscription timers, as a running minute would. */
+  async function runCleanTimer(): Promise<void> {
     await vi.advanceTimersByTimeAsync(60_000);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 
-  it('a consumer-only queue never trims an old unread entry', async () => {
+  it('a subscriber removes nothing until a publisher saved a choice, and then follows it, not its own', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const keyPrefix = newPrefix();
     const key = `${keyPrefix}jobs`;
     const redis = admin();
-    await seed(redis, key, 1000, Date.now() - 2 * DAY_MS);
-    const queue = await started({ keyPrefix, retentionMs: 1000 });
-    const handled: unknown[] = [];
-    await subscribe(queue, 'jobs', {
+    await seed(redis, key, 150, Date.now() - 2 * DAY_MS);
+    const worker = await started({
+      keyPrefix,
+      keepUnfinishedFor: { hours: 1 },
+    });
+    // The handler never finishes, so every entry stays unfinished.
+    await subscribe(worker, 'jobs', {
       consumerGroup: 'workers',
-      startFrom: 'now',
-      handler: async (message) => {
-        handled.push(message.id);
+      handler: async () => 'retry',
+    });
+    await runCleanTimer();
+    expect(await redis.xlen(key)).toBe(150);
+
+    const publisher = await started({
+      keyPrefix,
+      keepUnfinishedFor: { days: 3 },
+    });
+    await publisher.publish('jobs', { n: 1 });
+    await publisher.stop();
+    await runCleanTimer();
+    expect(await redis.xlen(key)).toBe(151);
+
+    // The publisher is gone. Its choice still applies.
+    await redis.hset(keyPrefix, 'jobs', `${DAY_MS}:0:1`);
+    await runCleanTimer();
+    expect(await redis.xlen(key)).toBe(1);
+    await redis.del(key, keyPrefix);
+  });
+
+  it('keeps more than 10,000 messages that wait for a group, and delivers the first', async () => {
+    const keyPrefix = newPrefix();
+    const key = `${keyPrefix}jobs`;
+    const redis = admin();
+    await seed(redis, key, 12_000, Date.now() - HOUR_MS);
+    const warnings: unknown[] = [];
+    const queue = await started({
+      keyPrefix,
+      keepUnfinishedFor: { days: 7 },
+      logger: {
+        debug() {},
+        info() {},
+        warn: (...args) => warnings.push(args),
+        error: (...args) => warnings.push(args),
       },
     });
-    await runTrimTimer();
-    await runTrimTimer();
-    expect(await redis.xlen(key)).toBe(1000);
-    expect(handled).toEqual([]);
-    await redis.del(key);
-  });
-
-  it('a publisher trims to its own retention on publish', async () => {
-    const keyPrefix = newPrefix();
-    const key = `${keyPrefix}jobs`;
-    const redis = admin();
-    const now = Date.now();
-    await seed(redis, key, 1000, now - 2 * HOUR_MS);
-    await seed(redis, key, 50, now - HOUR_MS / 2);
-    const queue = await started({ keyPrefix, retentionMs: HOUR_MS });
     await queue.publish('jobs', { n: 1 });
-    // A node of 100 can keep some old entries with the newer ones. The newer entries all stay.
-    const left = await redis.xlen(key);
-    expect(left).toBeLessThanOrEqual(151);
-    expect(left).toBeGreaterThanOrEqual(51);
-    await redis.del(key);
-  });
-
-  it('a publisher trims again on the timer', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const keyPrefix = newPrefix();
-    const key = `${keyPrefix}jobs`;
-    const redis = admin();
-    const queue = await started({ keyPrefix, retentionMs: 500 });
-    await queue.publish('jobs', { n: 1 });
-    await seed(redis, key, 1000, Date.now() + 1);
-    expect(await redis.xlen(key)).toBe(1001);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    await runTrimTimer();
-    expect(await redis.xlen(key)).toBeLessThan(200);
-    await redis.del(key);
-  });
-
-  it('trim: false never trims', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const keyPrefix = newPrefix();
-    const key = `${keyPrefix}jobs`;
-    const redis = admin();
-    await seed(redis, key, 1000, Date.now() - 2 * DAY_MS);
-    const queue = await started({ keyPrefix, retentionMs: 1000, trim: false });
-    await queue.publish('jobs', { n: 1 });
-    await runTrimTimer();
-    expect(await redis.xlen(key)).toBe(1001);
-    await redis.del(key);
+    expect(await redis.xlen(key)).toBe(12_001);
+    expect(warnings).toEqual([
+      [
+        'queue: messages are waiting on a topic that has no subscriber',
+        expect.objectContaining({ topic: 'jobs', waiting: 12_001 }),
+      ],
+    ]);
+    let first: string | undefined;
+    await subscribe(queue, 'jobs', {
+      consumerGroup: 'workers',
+      handler: async (message) => {
+        first ??= message.id;
+      },
+    });
+    await waitFor(() => first !== undefined);
+    expect(first).toMatch(/-0$/);
+    await queue.stop();
+    await redis.del(key, keyPrefix);
   });
 
   it('maintain trims only with retentionMs, and a dry run does not write', async () => {
@@ -1297,8 +1334,11 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue retention', () => {
     const now = Date.now();
     await seed(redis, key, 1000, now - 2 * HOUR_MS);
     await seed(redis, key, 50, now - HOUR_MS / 2);
-    // An instance retention must not reach maintain().
-    const queue = await started({ keyPrefix, retentionMs: 1000 });
+    // The instance's own choice must not reach maintain().
+    const queue = await started({
+      keyPrefix,
+      keepUnfinishedFor: { hours: 0.001 },
+    });
 
     const none = await queue.maintain({ dryRun: false });
     expect(none.trimmed).toEqual([]);
@@ -1375,6 +1415,118 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue retention', () => {
 
 describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
   it.skipIf(!url)(
+    'a publisher runs with only the rules the README lists for publish() and the cleanup script',
+    async () => {
+      const adminUrl = url ?? '';
+      const readme = new URL('../README.md', import.meta.url);
+      const rows = (await readFile(readme, 'utf8')).split('\n');
+      const rulesOf = (start: string) => {
+        const row = rows.find((line) => line.startsWith(`| ${start}`)) ?? '';
+        // The rules for a process that subscribes follow ', and'.
+        const own = start === '`publish()`' ? row : row.split(', and ')[0];
+        return (own ?? '').replaceAll('\\|', '|').match(/\+[a-z|]+/g) ?? [];
+      };
+      const line = await documentedAclRules(readme);
+      const rules = [
+        ...line.filter((rule) => !rule.startsWith('+')),
+        ...line.filter((rule) => /^\+(info|client)/.test(rule)),
+        ...rulesOf('`publish()`'),
+        ...rulesOf('The cleanup script'),
+      ];
+      const admin = new Redis(adminUrl);
+      const keyPrefix = newPrefix();
+      const key = `${keyPrefix}jobs`;
+      const delayedPrefix = newDelayedPrefix();
+      try {
+        await seed(admin, key, 10, Date.now() - 2 * 3_600_000);
+        await admin.xgroup('CREATE', key, 'workers', '0');
+        await withAclUser(adminUrl, rules, async (user) => {
+          const errors: unknown[] = [];
+          const queue = new RedisQueue({
+            keepUnfinishedFor: { hours: 1 },
+            redis: user.url,
+            keyPrefix,
+            delayedPrefix,
+            logger: {
+              debug() {},
+              info() {},
+              warn() {},
+              error: (error) => errors.push(error),
+            },
+          });
+          onTestFinished(() => queue.stop());
+          await queue.start();
+          await queue.publish('jobs', { n: 1 });
+          await queue.publish('jobs', { n: 2 }, { delayMs: 60_000 });
+          await queue.stop();
+          expect(errors).toEqual([]);
+          // Redis 6.2 has no CLIENT SETINFO, which ioredis sends and ignores when it is refused.
+          const refused = (await user.refusals()).map((each) => each.object);
+          expect(refused.filter((each) => each !== 'client')).toEqual([]);
+        });
+        expect(await admin.xlen(key)).toBe(1);
+      } finally {
+        await admin.del(key, keyPrefix, `${delayedPrefix}jobs`);
+        await admin.quit();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
+    'with the rules of 3.x, messages and delayed messages are delivered, and the missing rule is logged',
+    async () => {
+      const adminUrl = url ?? '';
+      const added = ['+hget', '+hset', '+zremrangebyscore'];
+      const rules = (
+        await documentedAclRules(new URL('../README.md', import.meta.url))
+      ).filter((rule) => !added.includes(rule));
+      const admin = new Redis(adminUrl);
+      const keyPrefix = newPrefix();
+      const delayedPrefix = newDelayedPrefix();
+      try {
+        await withAclUser(adminUrl, rules, async (user) => {
+          const errors: unknown[] = [];
+          const queue = new RedisQueue({
+            keepUnfinishedFor: { days: 7 },
+            redis: user.url,
+            keyPrefix,
+            delayedPrefix,
+            promoteMs: 100,
+            blockMs: 50,
+            logger: {
+              debug() {},
+              info() {},
+              warn() {},
+              error: (error) => errors.push(error),
+            },
+          });
+          onTestFinished(() => queue.stop());
+          await queue.start();
+          const seen: unknown[] = [];
+          await subscribe(queue, 'jobs', {
+            consumerGroup: 'workers',
+            handler: async (message) => {
+              seen.push(message.payload);
+            },
+          });
+          await queue.publish('jobs', 'now');
+          await queue.publish('jobs', 'later', { delayMs: 50 });
+          await waitFor(() => seen.length === 2);
+          await queue.stop();
+          expect(seen).toEqual(['now', 'later']);
+          expect(errors).toHaveLength(1);
+          expect(String(errors[0])).toMatch(
+            /permission|can't run this command/,
+          );
+        });
+      } finally {
+        await admin.del(`${keyPrefix}jobs`, keyPrefix, `${delayedPrefix}jobs`);
+        await admin.quit();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     'runs every command path as the documented user with no refusal',
     async () => {
       const adminUrl = url ?? '';
@@ -1390,6 +1542,7 @@ describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
         await withAclUser(adminUrl, rules, async (user) => {
           const errors: unknown[] = [];
           const queue = new RedisQueue({
+            keepUnfinishedFor: 'forever',
             redis: user.url,
             keyPrefix,
             visibilityMs: 300,
@@ -1405,7 +1558,7 @@ describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
           onTestFinished(() => queue.stop());
           await queue.start();
 
-          // XADD, XTRIM, XGROUP CREATE, XREADGROUP, XPENDING, XCLAIM, XAUTOCLAIM, XACK.
+          // XADD, the cleanup script, XGROUP CREATE, XREADGROUP, XPENDING, XCLAIM, XAUTOCLAIM, XACK.
           await queue.publish('jobs', { n: 1 });
           const deliveries: number[] = [];
           await subscribe(queue, 'jobs', {
@@ -1423,6 +1576,27 @@ describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
             async () =>
               (await admin.xpending(keys[0] ?? '', 'workers'))[0] === 0,
           );
+
+          // The cleanup script as a subscriber runs it, which also reads and removes consumers.
+          await admin.xgroup(
+            'CREATECONSUMER',
+            keys[0] ?? '',
+            'workers',
+            'hexok:crashed',
+          );
+          const cleaner = new Redis(user.url);
+          await cleanTopic(
+            cleaner,
+            {
+              stream: keys[0] ?? '',
+              delayed: `hexok:queue-delayed:it:${randomUUID()}`,
+              settings: keyPrefix,
+            },
+            { topic: 'jobs', subscribed: true },
+            undefined,
+            0,
+          );
+          await cleaner.quit();
 
           // The consumer removal script.
           await queue.unsubscribe('jobs', { consumerGroup: 'workers' });
@@ -1513,15 +1687,22 @@ async function redisNow(client: Redis): Promise<number> {
   return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
 }
 
-/** One topic's promote reply. */
+/** One topic's promote reply, for a topic whose publisher saved `maxLen`. 0 is no cap. */
 async function promoteOne(
   admin: Redis,
   delayed: string,
   stream: string,
-  limits: { maxLen: number; mark: number; max: number },
+  maxLen = 0,
 ): Promise<number | Error | undefined> {
-  const [reply] = await promoteDue(admin, [{ delayed, stream }], limits);
-  return reply;
+  const settings = `${stream}:settings`;
+  await admin.hset(settings, 'jobs', `forever:${maxLen}:1`);
+  try {
+    const topic = { topic: 'jobs', delayed, stream };
+    const [reply] = await promoteDue(admin, settings, [topic], 1000);
+    return reply;
+  } finally {
+    await admin.del(settings);
+  }
 }
 
 describe.each(recoveryTargets)(
@@ -1549,22 +1730,17 @@ describe.each(recoveryTargets)(
             delayedMember('{"later":true}', false).member,
           );
           await pipe.exec();
-          const limits = { maxLen: 10_000, mark: 9000, max: 1000 };
-          expect(await promoteOne(admin, delayed, stream, limits)).toBe(1000);
+          expect(await promoteOne(admin, delayed, stream)).toBe(1000);
           expect(await admin.xlen(stream)).toBe(1000);
           expect(await admin.zcard(delayed)).toBe(501);
-          // Room for 5 below the mark moves 5.
-          expect(
-            await promoteOne(admin, delayed, stream, { ...limits, mark: 1005 }),
-          ).toBe(5);
+          // The mark is 90% of maxLen, so 1117 leaves room for 5.
+          expect(await promoteOne(admin, delayed, stream, 1117)).toBe(5);
           // At the mark, a run moves nothing.
-          expect(
-            await promoteOne(admin, delayed, stream, { ...limits, mark: 1005 }),
-          ).toBe(-1);
+          expect(await promoteOne(admin, delayed, stream, 1117)).toBe(-1);
           expect(await admin.xlen(stream)).toBe(1005);
-          expect(await promoteOne(admin, delayed, stream, limits)).toBe(495);
+          expect(await promoteOne(admin, delayed, stream)).toBe(495);
           // The entry not yet due stays.
-          expect(await promoteOne(admin, delayed, stream, limits)).toBe(0);
+          expect(await promoteOne(admin, delayed, stream)).toBe(0);
           expect(await admin.zcard(delayed)).toBe(1);
         } finally {
           await admin.del(stream, delayed);
@@ -1580,6 +1756,7 @@ describe.each(recoveryTargets)(
         const prefix = newPrefix();
         const delayedPrefix = newDelayedPrefix();
         const keys = ['a', 'b', 'c'].map((topic) => ({
+          topic,
           delayed: `${delayedPrefix}${topic}`,
           stream: `${prefix}${topic}`,
         }));
@@ -1594,11 +1771,7 @@ describe.each(recoveryTargets)(
           }
           // b's stream key holds a string, so XLEN fails for b alone.
           await admin.set(keys[1]?.stream ?? '', 'not a stream');
-          const replies = await promoteDue(admin, keys, {
-            maxLen: 10_000,
-            mark: 9000,
-            max: 1000,
-          });
+          const replies = await promoteDue(admin, prefix, keys, 1000);
           expect(replies[0]).toBe(1);
           expect(replies[1]).toBeInstanceOf(Error);
           expect(String(replies[1])).toContain('WRONGTYPE');
@@ -1636,8 +1809,7 @@ describe.each(recoveryTargets)(
             now - 1,
             delayedMember('{}', false, 'team:é').member,
           );
-          const limits = { maxLen: 10_000, mark: 9000, max: 1000 };
-          expect(await promoteOne(admin, delayed, stream, limits)).toBe(3);
+          expect(await promoteOne(admin, delayed, stream)).toBe(3);
           const fields = (await admin.xrange(stream, '-', '+')).map(
             ([, entry]) => entry,
           );
@@ -1737,7 +1909,12 @@ describe.skipIf(!process.env.REDIS_URL)(
         readonly delayedPrefix: string;
       },
     ): RedisQueue {
-      const queue = new RedisQueue({ redis: url, blockMs: 100, ...config });
+      const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
+        redis: url,
+        blockMs: 100,
+        ...config,
+      });
       queues.push(queue);
       keys.push(`${config.keyPrefix}jobs`, `${config.delayedPrefix}jobs`);
       return queue;
@@ -1988,6 +2165,7 @@ describe.skipIf(!process.env.REDIS_URL)(
       const result = await runQueue(
         `
 const queue = new RedisQueue({
+  keepUnfinishedFor: 'forever',
   redis: process.env.REDIS_URL,
   keyPrefix: process.env.KEY_PREFIX,
   delayedPrefix: process.env.DELAYED_PREFIX,
@@ -2136,6 +2314,7 @@ describe.each(recoveryTargets)('RedisQueue delay ACL on %s', (_name, url) => {
         await withAclUser(adminUrl, rules, async (user) => {
           const errors: unknown[] = [];
           const queue = new RedisQueue({
+            keepUnfinishedFor: 'forever',
             redis: user.url,
             keyPrefix,
             delayedPrefix,

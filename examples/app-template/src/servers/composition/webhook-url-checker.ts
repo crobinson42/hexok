@@ -20,7 +20,11 @@ export function createWebhookUrlChecker(
   const webhooks = new Webhooks(
     {
       events: WebhookEvents,
-      queue: new RedisQueue({ redis: runtime.redisUrl, logger }),
+      queue: new RedisQueue({
+        redis: runtime.redisUrl,
+        keepUnfinishedFor: { days: 7 },
+        logger,
+      }),
       endpoints: new MemoryWebhookEndpoints(),
       logger,
     },

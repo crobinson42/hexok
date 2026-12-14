@@ -37,9 +37,7 @@ export function createWebhooks(
     redis: runtime.redisUrl,
     keyPrefix: 'webhooks:',
     delayedPrefix: 'webhooks-delayed:',
-    // Acknowledged entries count against maxLen until the age trim. Size maxLen as peak entries per second times retention.
-    retentionMs: 3_600_000,
-    maxLen: 100_000,
+    keepUnfinishedFor: { days: 7 },
     // The 15 s send deadline plus two 10 s hooks.
     stopTimeoutMs: 35_000,
     logger,

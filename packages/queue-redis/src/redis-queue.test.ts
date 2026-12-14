@@ -2,12 +2,12 @@ import { EventEmitter } from 'node:events';
 import type { QueueMaxDeliveries, QueueSubscribeOptions } from '@hexok/queue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ParkInput } from './park.js';
+import { cleanTopicScript, promoteDueScript } from './retention.js';
 import {
   ackDeletedScript,
   addDelayedScript,
   deleteIdleStreamScript,
   destroyIdleGroupScript,
-  promoteDueScript,
   releaseConsumer,
   releaseConsumerScript,
   retryLaterScript,
@@ -23,7 +23,6 @@ class FakeRedis extends EventEmitter {
   static initialStatus = 'ready';
   readonly calls: unknown[][] = [];
   pending: Pending | undefined;
-  failTrim = false;
   trimRemoves = 0;
   failXadd = false;
   failCreate: Error | undefined;
@@ -82,7 +81,6 @@ class FakeRedis extends EventEmitter {
 
   xtrim(...args: unknown[]): Promise<number> {
     this.calls.push(['xtrim', ...args]);
-    if (this.failTrim) return Promise.reject(new Error('trim failed'));
     return Promise.resolve(this.trimRemoves);
   }
 
@@ -248,13 +246,17 @@ class FakeRedis extends EventEmitter {
       throw error;
     }
     if (script === promoteDueScript) {
-      // One reply per topic: `numkeys` counts a delayed set and a stream for each.
-      return Array.from({ length: Number(args[0]) / 2 }, (_, i) => {
+      // One reply per topic: `numkeys` counts a delayed set and a stream for each, and the settings hash.
+      return Array.from({ length: (Number(args[0]) - 1) / 2 }, (_, i) => {
         const reply = this.promoteReplies.get(String(args[2 + i * 2]));
         return reply ?? this.promoteReply;
       });
     }
     if (script === retryLaterScript) return this.retryReply;
+    if (script === cleanTopicScript) {
+      if (this.failClean) throw new Error('clean failed');
+      return this.cleanReply;
+    }
     const path = args.slice(1, 4).map(String);
     for (let depth = 1; depth <= 3; depth += 1) {
       if (this.gone.has(path.slice(0, depth).join('\0'))) return -1;
@@ -281,6 +283,19 @@ class FakeRedis extends EventEmitter {
     if (owned.length > 0) return 0;
     await this.xgroup('DELCONSUMER', key, group, consumer);
     return 1;
+  }
+
+  failClean = false;
+
+  /** What the cleanup script replies: nothing removed, nothing waiting. */
+  cleanReply: unknown = ['', 0, 0, 0, 0, '', []];
+
+  /** The arguments of each cleanup run, after the key count. */
+  get cleans(): unknown[][] {
+    const evals = this.calls.filter((call) => call[0] === 'eval');
+    return evals
+      .filter((_, i) => this.scripts[i] === cleanTopicScript)
+      .map((call) => call.slice(2));
   }
 
   /** What the retry script replies: 1 acked and added the replacement, 0 the entry was no longer pending. */
@@ -474,53 +489,102 @@ describe('RedisQueue commands', () => {
     FakeRedis.instances.length = 0;
   });
 
-  it('XADDs with MAXLEN and trims age with a separate MINID', async () => {
+  it('requires keepUnfinishedFor, and names the replacement of a removed option', () => {
+    const redis = 'redis://127.0.0.1:6379';
+    const create = (config: object) => () =>
+      new RedisQueue({ redis, ...config } as ConstructorParameters<
+        typeof RedisQueue
+      >[0]);
+    expect(create({})).toThrow(
+      "queue: keepUnfinishedFor is required. It says how long a message waits for a group to finish it. Pass { days: 7 }, { hours: 2 }, or 'forever'.",
+    );
+    const keepUnfinishedFor = { days: 7 };
+    expect(create({ keepUnfinishedFor, retentionMs: 1000 })).toThrow(
+      'queue: retentionMs was removed in 4.0. keepUnfinishedFor says',
+    );
+    expect(create({ keepUnfinishedFor, trim: false })).toThrow(
+      'queue: trim was removed in 4.0. keepUnfinishedFor says',
+    );
+    expect(create({ keepUnfinishedFor, maxLen: 0 })).toThrow(
+      'queue: maxLen must be a positive integer',
+    );
+    expect(create({ keepUnfinishedFor })).not.toThrow();
+  });
+
+  it('XADDs without a cap unless maxLen is set', async () => {
+    const adds: unknown[][] = [];
+    for (const config of [{}, { maxLen: 500 }]) {
+      const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
+        redis: 'redis://127.0.0.1:6379',
+        ...config,
+      });
+      await queue.start();
+      await queue.publish('jobs', 'nope');
+      adds.push(
+        ...(FakeRedis.instances.at(-1)?.calls ?? []).filter(
+          (call) => call[0] === 'xadd',
+        ),
+      );
+      await queue.stop();
+    }
+    expect(adds).toEqual([
+      ['xadd', 'hexok:queue:jobs', '*', 'payload', '"nope"'],
+      [
+        'xadd',
+        'hexok:queue:jobs',
+        'MAXLEN',
+        '~',
+        500,
+        '*',
+        'payload',
+        '"nope"',
+      ],
+    ]);
+  });
+
+  it('cleans a topic with its own choice on the first publish, every 1,000 publishes, and every minute', async () => {
+    vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: { days: 7 },
+      maxLen: 500,
       redis: 'redis://127.0.0.1:6379',
-      retentionMs: 1000,
     });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
-    await expect(queue.publish('jobs', 'nope')).resolves.toBeTypeOf('string');
-    const encodedThrow = new RedisQueue({
-      redis: 'redis://127.0.0.1:6379',
-      encode: () => {
-        throw new Error('bad encode');
-      },
-    });
-    await encodedThrow.start();
-    const before = FakeRedis.instances[1]?.calls.length ?? 0;
-    await expect(encodedThrow.publish('jobs', { a: 1 })).rejects.toThrow(
-      'bad encode',
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.all(
+      Array.from({ length: 1000 }, (_, n) => queue.publish('jobs', { n })),
     );
-    expect(FakeRedis.instances[1]?.calls.length).toBe(before);
-
-    const xadd = commands.calls.find((call) => call[0] === 'xadd');
-    expect(xadd).toEqual([
-      'xadd',
+    const clean = (startedMsAgo: number) => [
       'hexok:queue:jobs',
-      'MAXLEN',
-      '~',
-      10000,
-      '*',
-      'payload',
-      JSON.stringify('nope'),
-    ]);
-    expect(xadd).not.toContain('MINID');
-    const xtrim = commands.calls.find((call) => call[0] === 'xtrim');
-    expect(xtrim?.[2]).toBe('MINID');
-    expect(xtrim).not.toContain('MAXLEN');
-
-    commands.failTrim = true;
-    await expect(queue.publish('jobs', { ok: true })).resolves.toBe('1-0');
+      'hexok:queue-delayed:jobs',
+      'hexok:queue:',
+      'jobs',
+      '604800000:500',
+      startedMsAgo,
+      86_400_000,
+      10_000,
+      -1,
+    ];
+    expect(commands.cleans).toEqual([clean(2000)]);
+    await queue.publish('jobs', {});
+    expect(commands.cleans).toEqual([clean(2000), clean(2000)]);
+    await vi.advanceTimersByTimeAsync(58_000);
+    expect(commands.cleans).toHaveLength(3);
+    expect(commands.cleans[2]).toEqual(clean(60_000));
     await queue.stop();
-    await encodedThrow.stop();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(commands.cleans).toHaveLength(3);
   });
 
-  it('does not age-trim a topic it only subscribes to', async () => {
+  it('a subscriber cleans its topic every minute and passes no choice of its own', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: { hours: 1 },
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -529,48 +593,101 @@ describe('RedisQueue commands', () => {
       handler: async () => 'ack',
     });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(commands.calls.some((call) => call[0] === 'xtrim')).toBe(false);
-    await queue.publish('jobs', { n: 1 });
-    await vi.advanceTimersByTimeAsync(60_000);
-    const trimmed = commands.calls
-      .filter((call) => call[0] === 'xtrim')
-      .map((call) => call[1]);
-    expect(trimmed).toEqual(['hexok:queue:jobs', 'hexok:queue:jobs']);
+    expect(commands.cleans).toEqual([
+      [
+        'hexok:queue:orders',
+        'hexok:queue-delayed:orders',
+        'hexok:queue:',
+        'orders',
+        '',
+        0,
+        86_400_000,
+        10_000,
+        3_600_000,
+      ],
+    ]);
     await queue.stop();
-    vi.useRealTimers();
   });
 
-  it('trim: false sets no timer and sends no XTRIM, and XADD keeps MAXLEN', async () => {
-    vi.useFakeTimers();
+  it('runs a cleanup under its own lifecycle operation, and a failure does not fail the publish', async () => {
+    const run = vi.spyOn(RedisLifecycle.prototype, 'run');
+    const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
-      trim: false,
+      logger: logs.sink,
     });
     await queue.start();
-    expect(vi.getTimerCount()).toBe(0);
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
-    await queue.publish('jobs', { n: 1 });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(commands.calls.some((call) => call[0] === 'xtrim')).toBe(false);
-    const xadd = commands.calls.find((call) => call[0] === 'xadd');
-    expect(xadd).toContain('MAXLEN');
-    await queue.stop();
-    vi.useRealTimers();
-  });
-
-  it('runs a trim under its own lifecycle operation', async () => {
-    const run = vi.spyOn(RedisLifecycle.prototype, 'run');
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
-    await queue.start();
-    await queue.publish('jobs', { n: 1 });
-    const operations = run.mock.calls.map((call) => call[0]);
-    expect(operations).toEqual(['publish', 'trim']);
+    commands.failClean = true;
+    await expect(queue.publish('jobs', { n: 1 })).resolves.toBe('1-0');
+    expect(run.mock.calls.map((call) => call[0])).toEqual(['publish', 'clean']);
     run.mockRestore();
+    expect(logs.calls).toEqual([
+      [
+        'error',
+        new Error('clean failed'),
+        { adapter: 'queue', connection: 'commands', topic: 'jobs' },
+      ],
+    ]);
     await queue.stop();
   });
 
-  it('parks a failed publish and encode, and not a failed trim', async () => {
+  it('logs what a cleanup removed or found, and does not repeat a standing warning every run', async () => {
+    vi.useFakeTimers();
+    const logs = recordingLogger();
+    const queue = new RedisQueue({
+      keepUnfinishedFor: { hours: 1 },
+      redis: 'redis://127.0.0.1:6379',
+      logger: logs.sink,
+    });
+    await queue.start();
+    const commands = FakeRedis.instances[0];
+    if (!commands) throw new Error('missing commands client');
+    const fields = { adapter: 'queue', connection: 'commands', topic: 'jobs' };
+    commands.cleanReply = ['forever:0', 12, 3, 10_000, 1, 'slow', ['slow']];
+    await queue.publish('jobs', {});
+    expect(logs.calls).toEqual([
+      [
+        'warn',
+        'queue: another publisher of this topic has a different keepUnfinishedFor or maxLen. The most recently started one is used.',
+        { ...fields, previous: 'forever:0', current: '3600000:0' },
+      ],
+      [
+        'warn',
+        'queue: removed messages that were not finished within keepUnfinishedFor',
+        { ...fields, removed: 12, removedDelayed: 3, groups: ['slow'] },
+      ],
+      [
+        'error',
+        new Error(
+          'queue: the topic is at maxLen, and each publish deletes messages that are not finished',
+        ),
+        { ...fields, group: 'slow' },
+      ],
+      [
+        'warn',
+        'queue: many messages are waiting for a group to finish them',
+        { ...fields, waiting: 10_000, group: 'slow' },
+      ],
+    ]);
+    logs.calls.length = 0;
+    commands.cleanReply = ['', 0, 0, 20_000, 0, '', []];
+    await vi.advanceTimersByTimeAsync(59 * 60_000);
+    expect(logs.calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(logs.calls).toEqual([
+      [
+        'warn',
+        'queue: messages are waiting on a topic that has no subscriber',
+        { ...fields, waiting: 20_000, group: undefined },
+      ],
+    ]);
+    await queue.stop();
+  });
+
+  it('parks a failed publish and encode, and not a failed cleanup', async () => {
     const parked: ParkInput[] = [];
     const quarantine = {
       async park(input: ParkInput) {
@@ -579,6 +696,7 @@ describe('RedisQueue commands', () => {
       },
     };
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       quarantine,
     });
@@ -598,11 +716,12 @@ describe('RedisQueue commands', () => {
     });
 
     commands.failXadd = false;
-    commands.failTrim = true;
+    commands.failClean = true;
     await expect(queue.publish('jobs', { ok: true })).resolves.toBe('1-0');
     expect(parked).toHaveLength(1);
 
     const encodedThrow = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       quarantine,
       encode: () => {
@@ -620,6 +739,7 @@ describe('RedisQueue commands', () => {
     });
 
     const throwing = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       quarantine: {
         async park() {
@@ -649,6 +769,7 @@ describe('RedisQueue commands', () => {
       },
     };
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 30_000,
       blockMs: 1000,
@@ -687,6 +808,7 @@ describe('RedisQueue commands', () => {
 
     const dropped: ParkInput[] = [];
     const plain = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 30_000,
       blockMs: 1000,
@@ -721,6 +843,7 @@ describe('RedisQueue commands', () => {
     const parked: ParkInput[] = [];
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
       quarantine: {
@@ -738,9 +861,6 @@ describe('RedisQueue commands', () => {
     expect(commands.calls.find((call) => call[0] === 'xadd')).toEqual([
       'xadd',
       'hexok:queue:codes',
-      'MAXLEN',
-      '~',
-      10000,
       '*',
       'payload',
       JSON.stringify(secret),
@@ -793,6 +913,7 @@ describe('RedisQueue commands', () => {
       { code: 'E_INVALID' },
     );
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
       encode: () => {
@@ -831,6 +952,7 @@ describe('RedisQueue commands', () => {
   it('logs doorbell connection errors without a topic, since every topic shares it', async () => {
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
     });
@@ -854,6 +976,7 @@ describe('RedisQueue commands', () => {
     const parked: ParkInput[] = [];
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
       quarantine: {
@@ -902,6 +1025,7 @@ describe('RedisQueue commands', () => {
     const parked: ParkInput[] = [];
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
       quarantine: {
@@ -941,6 +1065,7 @@ describe('RedisQueue commands', () => {
   it('does not XCLAIM an empty snapshot and places JUSTID after ids', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 30,
       blockMs: 1000,
@@ -998,6 +1123,7 @@ describe('RedisQueue commands', () => {
   it('does not XACK once unsubscribe or stop stops waiting', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 30_000,
       blockMs: 1000,
@@ -1028,6 +1154,7 @@ describe('RedisQueue commands', () => {
     });
 
     const queue2 = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 50,
       stopTimeoutMs: 100,
@@ -1059,6 +1186,7 @@ describe('RedisQueue commands', () => {
   it('removes the local consumer on unsubscribe and stop when nothing is in flight', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 30_000,
       blockMs: 1000,
@@ -1091,7 +1219,10 @@ describe('RedisQueue commands', () => {
 
   it('keeps a consumer that still owns pending entries on unsubscribe and stop', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1132,7 +1263,10 @@ describe('RedisQueue commands', () => {
   it('maintain defaults to a dry run and does not write', async () => {
     const now = Date.now();
     const old = `${now - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1188,11 +1322,11 @@ describe('RedisQueue commands', () => {
     await queue.stop();
   });
 
-  it('maintain does not trim without retentionMs, whatever the instance retention', async () => {
+  it('maintain does not trim without retentionMs, whatever keepUnfinishedFor says', async () => {
     const old = `${Date.now() - 60_000}-0`;
     const queue = new RedisQueue({
+      keepUnfinishedFor: { hours: 0.001 },
       redis: 'redis://127.0.0.1:6379',
-      retentionMs: 1000,
     });
     await queue.start();
     const commands = FakeRedis.instances[0];
@@ -1214,7 +1348,10 @@ describe('RedisQueue commands', () => {
   it('maintain trims to the retentionMs of the call', async () => {
     const now = Date.now();
     const old = `${now - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1244,7 +1381,10 @@ describe('RedisQueue commands', () => {
 
   it('maintain does not report a trim that removed nothing', async () => {
     const old = `${Date.now() - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1269,7 +1409,10 @@ describe('RedisQueue commands', () => {
   it('maintain writes only the idle hexok consumer, then the opted-in group and stream', async () => {
     const now = Date.now();
     const old = `${now - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1325,7 +1468,10 @@ describe('RedisQueue commands', () => {
   });
 
   it('leaves a pending idle consumer and reports stuck groups', async () => {
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1385,7 +1531,10 @@ describe('RedisQueue commands', () => {
   });
 
   it('does not remove a consumer this package did not create', async () => {
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1420,7 +1569,10 @@ describe('RedisQueue commands', () => {
   it('destroys an idle group only when asked, and never a 0-0 group', async () => {
     const now = Date.now();
     const old = `${now - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1470,7 +1622,10 @@ describe('RedisQueue commands', () => {
   it('deletes an idle groupless stream only when asked, and never a 0-0 stream', async () => {
     const now = Date.now();
     const old = `${now - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1527,7 +1682,10 @@ describe('RedisQueue commands', () => {
   });
 
   it('continues the scan when one key cannot be inspected', async () => {
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1557,7 +1715,10 @@ describe('RedisQueue commands', () => {
   });
 
   it('maintain before start throws', async () => {
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await expect(queue.maintain()).rejects.toMatchObject({
       code: 'NotStarted',
     });
@@ -1573,7 +1734,10 @@ describe('RedisQueue lifecycle', () => {
 
   it('start waits for the commands client to be ready', async () => {
     FakeRedis.initialStatus = 'connecting';
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     const starting = queue.start();
     const settled = settledFlag(starting);
     await new Promise((resolve) => setImmediate(resolve));
@@ -1590,6 +1754,7 @@ describe('RedisQueue lifecycle', () => {
   it('start connects a lazy client', async () => {
     FakeRedis.initialStatus = 'wait';
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: { host: '127.0.0.1', lazyConnect: true },
     });
     const starting = queue.start();
@@ -1605,6 +1770,7 @@ describe('RedisQueue lifecycle', () => {
     FakeRedis.initialStatus = 'connecting';
     const logged: unknown[] = [];
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: { ...silentLogger, error: (message) => logged.push(message) },
     });
@@ -1627,7 +1793,10 @@ describe('RedisQueue lifecycle', () => {
 
   it('stop rejects a pending start and closes its client', async () => {
     FakeRedis.initialStatus = 'connecting';
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     const starting = queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1639,7 +1808,10 @@ describe('RedisQueue lifecycle', () => {
 
   it('start rejects on end and can start again', async () => {
     FakeRedis.initialStatus = 'connecting';
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     const starting = queue.start();
     const first = FakeRedis.instances[0];
     if (!first) throw new Error('missing commands client');
@@ -1659,7 +1831,10 @@ describe('RedisQueue lifecycle', () => {
   });
 
   it('stop disconnects an unready commands client without DELCONSUMER', async () => {
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     await subscribe(queue, 'jobs', {
       consumerGroup: 'billing',
@@ -1675,7 +1850,10 @@ describe('RedisQueue lifecycle', () => {
   });
 
   it('stop does not wait on a doorbell read that never settles', async () => {
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     await subscribe(queue, 'jobs', {
       consumerGroup: 'billing',
@@ -1693,6 +1871,7 @@ describe('RedisQueue lifecycle', () => {
   it('stop closes the commands client when its commands never settle', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 1000,
       stopTimeoutMs: 1000,
@@ -1715,7 +1894,10 @@ describe('RedisQueue lifecycle', () => {
 
   it('subscribe rejects when stop runs while it creates the group', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -1737,6 +1919,7 @@ describe('RedisQueue lifecycle', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
     });
@@ -1781,6 +1964,7 @@ describe('RedisQueue lifecycle', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 1000,
       logger: logs.sink,
@@ -1814,6 +1998,7 @@ describe('RedisQueue lifecycle', () => {
   it('stop waits for a handler that XAUTOCLAIM dispatched', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 1000,
     });
@@ -1846,6 +2031,7 @@ describe('RedisQueue lifecycle', () => {
   it('unsubscribe leaves a newer subscription for the same group alone', async () => {
     // stop() waits for the held release until stopTimeoutMs.
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 100,
     });
@@ -1875,7 +2061,10 @@ describe('RedisQueue lifecycle', () => {
 
   it('stop leaves no timer behind without subscriptions', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     await queue.publish('jobs', { n: 1 });
     await queue.stop();
@@ -1884,7 +2073,10 @@ describe('RedisQueue lifecycle', () => {
 
   it('stop leaves no timer behind with a subscription', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     await subscribe(queue, 'jobs', {
       consumerGroup: 'billing',
@@ -1898,6 +2090,7 @@ describe('RedisQueue lifecycle', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
     });
@@ -1944,6 +2137,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 1000,
       logger: logs.sink,
@@ -1975,6 +2169,7 @@ describe('RedisQueue reliability', () => {
   it('the heartbeat claims every entry of a read batch while they are handled', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 300,
     });
@@ -2010,7 +2205,10 @@ describe('RedisQueue reliability', () => {
 
   it('stop acks a handler that finishes while it waits, then removes the consumer', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     let release: (value: 'ack') => void = () => {};
     await subscribe(queue, 'jobs', {
@@ -2039,7 +2237,10 @@ describe('RedisQueue reliability', () => {
 
   it('unsubscribe acks a handler that finishes while it waits', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     let release: (value: 'ack') => void = () => {};
     await subscribe(queue, 'jobs', {
@@ -2069,6 +2270,7 @@ describe('RedisQueue reliability', () => {
   it('a handler that unsubscribes its own subscription is not waited for', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 3000,
     });
@@ -2094,6 +2296,7 @@ describe('RedisQueue reliability', () => {
   it('a handler that calls stop is not waited for', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 3000,
     });
@@ -2124,6 +2327,7 @@ describe('RedisQueue reliability', () => {
       },
     };
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 500,
       quarantine,
@@ -2157,6 +2361,7 @@ describe('RedisQueue reliability', () => {
   it('stopTimeoutMs defaults to 10000 whatever visibilityMs is', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 60_000,
     });
@@ -2179,6 +2384,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 500,
       logger: logs.sink,
@@ -2211,7 +2417,10 @@ describe('RedisQueue reliability', () => {
 
   it('stop armed on a timer inside a handler still waits for and acks a later handler', async () => {
     // Real timers: a fake timer runs its callback outside the handler's async context.
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     let release: (value: 'ack') => void = () => {};
     let stopping: Promise<void> | undefined;
@@ -2256,6 +2465,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 500,
       logger: logs.sink,
@@ -2329,6 +2539,7 @@ describe('RedisQueue reliability', () => {
     async function started(stopTimeoutMs = 500) {
       const logs = recordingLogger();
       const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
         redis: 'redis://127.0.0.1:6379',
         stopTimeoutMs,
         logger: logs.sink,
@@ -2485,6 +2696,7 @@ describe('RedisQueue reliability', () => {
   it('a recovery tick is skipped while the previous one runs', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 1000,
       stopTimeoutMs: 100,
@@ -2510,6 +2722,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       visibilityMs: 1000,
       logger: logs.sink,
@@ -2536,7 +2749,10 @@ describe('RedisQueue reliability', () => {
 
   it('state follows start and stop, and a failed start returns to idle', async () => {
     FakeRedis.initialStatus = 'connecting';
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     expect(queue.state).toBe('idle');
     const starting = queue.start();
     expect(queue.state).toBe('starting');
@@ -2556,7 +2772,10 @@ describe('RedisQueue reliability', () => {
 
   it('a call while start is pending says start has not finished', async () => {
     FakeRedis.initialStatus = 'connecting';
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     const starting = queue.start();
     const publishing = queue.publish('jobs', { n: 1 });
     await expect(publishing).rejects.toBeInstanceOf(LifecycleError);
@@ -2573,6 +2792,7 @@ describe('RedisQueue reliability', () => {
   it('subscribe rejects with StoppedBeforeReply when its group create never settles', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 500,
     });
@@ -2599,6 +2819,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 500,
       logger: logs.sink,
@@ -2643,6 +2864,7 @@ describe('RedisQueue reliability', () => {
   it('unsubscribe resolves within stopTimeoutMs while a handler never returns, and keeps the consumer', async () => {
     vi.useFakeTimers();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 500,
     });
@@ -2668,7 +2890,10 @@ describe('RedisQueue reliability', () => {
   });
 
   it('unsubscribe of the last subscription ends a doorbell read on a reconnecting client', async () => {
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     await subscribe(queue, 'jobs', {
       consumerGroup: 'billing',
@@ -2712,7 +2937,10 @@ describe('RedisQueue reliability', () => {
   it('maintain keeps and does not report a consumer that took a pending entry after XINFO', async () => {
     const now = Date.now();
     const old = `${now - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -2763,7 +2991,10 @@ describe('RedisQueue reliability', () => {
   it('maintain keeps and does not report a group that gained a consumer after XINFO', async () => {
     const now = Date.now();
     const old = `${now - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -2801,7 +3032,10 @@ describe('RedisQueue reliability', () => {
   it('maintain keeps and does not report a stream that gained a group after XINFO', async () => {
     const now = Date.now();
     const old = `${now - 60_000}-0`;
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -2831,6 +3065,7 @@ describe('RedisQueue reliability', () => {
     const old = `${now - 60_000}-0`;
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
     });
@@ -2881,6 +3116,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       stopTimeoutMs: 500,
       logger: logs.sink,
@@ -2904,7 +3140,10 @@ describe('RedisQueue reliability', () => {
   });
 
   it('rejects a bad maxDeliveries before creating the group', async () => {
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -2928,6 +3167,7 @@ describe('RedisQueue reliability', () => {
     const parked: ParkInput[] = [];
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
       quarantine: {
@@ -3000,6 +3240,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const parked: ParkInput[] = [];
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       quarantine: {
         async park(input: ParkInput) {
@@ -3032,6 +3273,7 @@ describe('RedisQueue reliability', () => {
     const parked: ParkInput[] = [];
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
       quarantine: {
@@ -3087,6 +3329,7 @@ describe('RedisQueue reliability', () => {
       vi.useFakeTimers();
       const parked: ParkInput[] = [];
       const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
         redis: 'redis://127.0.0.1:6379',
         quarantine: {
           async park(input: ParkInput) {
@@ -3120,6 +3363,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const parked: ParkInput[] = [];
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       quarantine: {
         async park(input: ParkInput) {
@@ -3151,7 +3395,10 @@ describe('RedisQueue reliability', () => {
 
   it('keeps retrying an unlimited subscription past a high count', async () => {
     vi.useFakeTimers();
-    const queue = new RedisQueue({ redis: 'redis://127.0.0.1:6379' });
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
     await queue.start();
     const commands = FakeRedis.instances[0];
     if (!commands) throw new Error('missing commands client');
@@ -3178,6 +3425,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const parked: ParkInput[] = [];
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       quarantine: {
         async park(input: ParkInput) {
@@ -3215,6 +3463,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
     });
@@ -3250,6 +3499,7 @@ describe('RedisQueue reliability', () => {
     vi.useFakeTimers();
     const logs = recordingLogger();
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       logger: logs.sink,
     });
@@ -3292,6 +3542,7 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
     config: Partial<ConstructorParameters<typeof RedisQueue>[0]> = {},
   ) {
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       ...config,
     });
@@ -3309,8 +3560,14 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
       { n: 1 },
       { delayMs: 4999.2, sensitive: true },
     );
-    expect(commands.scripts).toEqual([addDelayedScript, addDelayedScript]);
-    expect(commands.calls.filter((call) => call[0] === 'eval')).toEqual([
+    expect(commands.scripts).toEqual([
+      addDelayedScript,
+      cleanTopicScript,
+      addDelayedScript,
+    ]);
+    expect(
+      commands.calls.filter((call) => call[0] === 'eval' && call[1] === 1),
+    ).toEqual([
       ['eval', 1, 'hexok:queue-delayed:jobs', 5000, `${first}:0:0::{"n":1}`],
       ['eval', 1, 'hexok:queue-delayed:jobs', 5000, `${second}:1:0::{"n":1}`],
     ]);
@@ -3372,9 +3629,9 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
     await queue.stop();
   });
 
-  it('runs the promote script every promoteMs with the back-pressure mark', async () => {
+  it('runs the promote script every promoteMs, with the saved choices', async () => {
     vi.useFakeTimers();
-    const { queue, commands } = await started({ maxLen: 2000, promoteMs: 250 });
+    const { queue, commands } = await started({ promoteMs: 250 });
     await subscribe(queue, 'jobs', {
       consumerGroup: 'billing',
       handler: async () => {},
@@ -3386,12 +3643,12 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
     const evals = commands.calls.filter((call) => call[0] === 'eval');
     expect(evals[0]).toEqual([
       'eval',
-      2,
+      3,
       'hexok:queue-delayed:jobs',
       'hexok:queue:jobs',
-      2000,
-      1800,
+      'hexok:queue:',
       1000,
+      'jobs',
     ]);
     await queue.stop();
     const after = commands.calls.filter((call) => call[0] === 'eval').length;
@@ -3735,6 +3992,7 @@ describe('RedisQueue shared reader', () => {
     config: Partial<ConstructorParameters<typeof RedisQueue>[0]> = {},
   ) {
     const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
       redis: 'redis://127.0.0.1:6379',
       ...config,
     });
@@ -3998,14 +4256,15 @@ describe('RedisQueue shared reader', () => {
     expect(evals).toEqual([
       [
         'eval',
-        4,
+        5,
         'hexok:queue-delayed:jobs',
         'hexok:queue:jobs',
         'hexok:queue-delayed:other',
         'hexok:queue:other',
-        10000,
-        9000,
+        'hexok:queue:',
         1000,
+        'jobs',
+        'other',
       ],
     ]);
     // A bad key fails only its own topic.

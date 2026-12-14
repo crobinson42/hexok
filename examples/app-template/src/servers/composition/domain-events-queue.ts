@@ -9,6 +9,8 @@ export function createDomainEventsQueue(deps: {
 }): RedisQueue {
   return new RedisQueue({
     redis: deps.redis,
+    // A handler that is down longer loses the events it missed.
+    keepUnfinishedFor: { days: 7 },
     keyPrefix: 'domain:',
     logger: deps.logger,
     quarantine: deps.quarantine,

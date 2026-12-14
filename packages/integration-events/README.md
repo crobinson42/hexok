@@ -135,7 +135,7 @@ The queue payload is a CloudEvents 1.0 event in structured JSON mode, with a `ve
 
 ## What it leaves to the application
 
-- Retention. The queue adapter decides how long entries stay. With `@hexok/queue-redis`, the publisher's `retentionMs` and `maxLen` decide it, and a consumer that is down longer loses entries.
+- Retention. The queue adapter decides how long entries stay. With `@hexok/queue-redis`, the publisher's `keepUnfinishedFor` decides it, and a consumer that is down longer loses entries.
 - Backfill. A new consumer reaches only the entries the queue still holds. Load earlier state from the producer another way.
 - Order. A queue can redeliver an entry after newer ones. Put an aggregate version or timestamp in the payload, and ignore a change older than the state you hold.
 - The outbox. A crash between a database commit and `publish` loses the event. A transactional outbox prevents that. Pass the outbox row id as `id`.

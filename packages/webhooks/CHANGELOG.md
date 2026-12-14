@@ -1,5 +1,11 @@
 # @hexok/webhooks
 
+## 0.1.4
+
+### Patch Changes
+
+- [#83](https://github.com/crobinson42/hexok/pull/83) [`fbbba58`](https://github.com/crobinson42/hexok/commit/fbbba582e5c55e8ba10d4c287976034dbdee3d12) Thanks [@crobinson42](https://github.com/crobinson42)! - The README configures the queue with `keepUnfinishedFor` from `@hexok/queue-redis` 4.0.
+
 ## 0.1.3
 
 ### Patch Changes

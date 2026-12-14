@@ -3,8 +3,15 @@ import { connect, createServer, type Server, type Socket } from 'node:net';
 /** `pass` forwards. `refuse` closes the listener, so a new connection gets `ECONNREFUSED`. `blackhole` accepts and never answers. */
 export type ProxyMode = 'pass' | 'refuse' | 'blackhole';
 
+interface Target {
+  readonly host: string;
+  readonly port: number;
+}
+
 interface Pair {
   readonly client: Socket;
+  /** Where the proxy pointed when the client connected. */
+  readonly target: Target;
   upstream: Socket | undefined;
   /** Client bytes held while blackholed. They are sent in order on `restore()`, as TCP would retransmit them. */
   held: Buffer[];
@@ -19,13 +26,13 @@ interface Pair {
  */
 export class RedisProxy {
   readonly host = '127.0.0.1';
-  readonly #target: { host: string; port: number };
+  #target: Target;
   readonly #pairs = new Set<Pair>();
   #server: Server | undefined;
   #port = 0;
   #mode: ProxyMode = 'pass';
 
-  private constructor(target: { host: string; port: number }) {
+  private constructor(target: Target) {
     this.#target = target;
   }
 
@@ -34,11 +41,7 @@ export class RedisProxy {
     target: string | undefined = process.env.REDIS_URL,
   ): Promise<RedisProxy> {
     if (!target) throw new Error('test-redis: REDIS_URL is not set');
-    const url = new URL(target);
-    const proxy = new RedisProxy({
-      host: url.hostname,
-      port: Number(url.port || 6379),
-    });
+    const proxy = new RedisProxy(targetOf(target));
     await proxy.#listen();
     return proxy;
   }
@@ -58,6 +61,14 @@ export class RedisProxy {
   /** Client sockets accepted and not yet closed. It is 0 once every client the proxy saw has closed its socket. */
   get connections(): number {
     return this.#pairs.size;
+  }
+
+  /** The part of {@link connections} that goes to the server at `url`. */
+  connectionsTo(url: string): number {
+    const { host, port } = targetOf(url);
+    return [...this.#pairs].filter(
+      ({ target }) => target.host === host && target.port === port,
+    ).length;
   }
 
   /** Sockets the proxy holds open, both sides. Subtract it from a process socket count to count only the client's sockets. */
@@ -94,6 +105,11 @@ export class RedisProxy {
       pair.stranded = true;
       pair.upstream?.pause();
     }
+  }
+
+  /** Sends new connections to the server at `url`. Open ones stay where they are, as they do when a DNS name moves. */
+  target(url: string): void {
+    this.#target = targetOf(url);
   }
 
   /** Destroys every open connection. Clients see the socket close and reconnect. */
@@ -142,6 +158,7 @@ export class RedisProxy {
   #accept(client: Socket): void {
     const pair: Pair = {
       client,
+      target: this.#target,
       upstream: undefined,
       held: [],
       clientEnded: false,
@@ -169,7 +186,7 @@ export class RedisProxy {
   #flow(pair: Pair): void {
     if (!this.#pairs.has(pair) || pair.stranded) return;
     if (pair.upstream === undefined) {
-      const upstream = connect({ ...this.#target, allowHalfOpen: true });
+      const upstream = connect({ ...pair.target, allowHalfOpen: true });
       pair.upstream = upstream;
       upstream.on('error', () => {});
       upstream.on('close', () => this.#destroy(pair));
@@ -188,4 +205,9 @@ export class RedisProxy {
     pair.client.destroy();
     pair.upstream?.destroy();
   }
+}
+
+function targetOf(url: string): Target {
+  const { hostname, port } = new URL(url);
+  return { host: hostname, port: Number(port || 6379) };
 }

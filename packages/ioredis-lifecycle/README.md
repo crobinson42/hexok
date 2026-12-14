@@ -10,9 +10,10 @@ Connection lifecycle for hexok Redis adapters built on ioredis. Redis adapters i
 - Every client has an `error` listener from the moment it opens. Errors go to the `LogSink` with `{ adapter, connection }`. ioredis does not print "Unhandled error event".
 - Outside `stop()` cleanup, a guarded command runs only while the state is `ready`. Otherwise it rejects with `NotStarted`, `Starting`, or `Stopped`, and it does not run. During cleanup, `context.run` works while the state is `stopping`.
 - A client that ends after `start()` is logged at `error`.
+- Clients opened with `openRedis` follow the primary after a failover, even when the old primary stays up as a replica and keeps their connections open. Each reconnect is logged at `warn`. See [After a failover](#after-a-failover).
 - `stop()` resolves within `stopTimeoutMs` while Redis refuses connections, stops answering, or the client is reconnecting.
 - A guarded command still pending when `stop()` stops waiting rejects with `StoppedBeforeReply`. It does not hang.
-- `stop()` clears every timer it made. It removes every `ready` and `abort` listener it added. Each client keeps its `error` listener, which still logs, and its `end` listener, which does nothing once the lifecycle stops.
+- `stop()` clears every timer it made. It removes the `ready` listeners of a start and every `abort` listener it added. Each client keeps its `error` listener, which still logs, and its `end` and failover listeners, which do nothing once the lifecycle stops.
 - A settled guarded command leaves nothing behind. Its listeners belong to that call and are removed when it settles.
 - `start()` works again after `stop()` or after a failed start. It opens new clients.
 
@@ -104,6 +105,9 @@ The lifecycle logs these through the `LogSink`. `fields` are the ones passed to 
 | --- | --- | --- |
 | A client emits `error`, such as a failed connection attempt | `error` | `adapter`, `connection`, `fields` |
 | A client ends after `start()` | `error` | `adapter`, `connection`, `fields` |
+| Redis refuses a write with `READONLY`, and the client reconnects | `warn` | `adapter`, `connection`, `fields` |
+| The server became a replica, and the client reconnects | `warn` | `adapter`, `connection`, `fields` |
+| The primary changed, and another client reconnects to follow it | `warn` | `adapter`, `connection`, `fields` |
 | `QUIT` fails during `stop()` | `error` | `adapter`, `connection`, `fields` |
 | `cleanup` throws during `stop()` | `error` | `adapter` |
 
@@ -124,6 +128,19 @@ Adapters follow four rules in their own logs:
 - A Redis that accepts connections and does not answer never replies to `QUIT`. The `QUIT` gets only the time left, and then the client is disconnected.
 - After `stop()` resolves, ioredis can hold a half-closed socket to an unanswering Redis for `disconnectTimeout`. That is 2 seconds by default. Set `disconnectTimeout` in the redis options to let the process exit sooner.
 
+### After a failover
+
+A failover can turn the old primary into a read-only replica that still answers on the same connection. Writes then fail with `READONLY`. Reads return old data, and `PUBLISH` and `SUBSCRIBE` succeed on a server that nobody else uses. ioredis does not reconnect by itself, because the connection works. Two defaults cover it, for clients opened with `openRedis`:
+
+- **A refused write.** The client reconnects and sends the write again. Redis did not run it, so it cannot run twice. This happens at most once in 5 seconds for each client. A write refused again within that time rejects with the `READONLY` error, so an address that still leads to a replica gives a clear error and not a reconnect loop.
+- **A role check.** Every 30 seconds, and after each reconnect, the lifecycle sends `INFO` on the first client that `open` returned. If its server was a primary and is now a replica, that client reconnects. Once it reaches a different primary, every other client of the lifecycle reconnects too.
+
+A reconnect uses the address in the options, so the address must lead to the new primary, as a DNS name or a proxy does. With ioredis Sentinel options, each reconnect asks Sentinel for the primary. A lifecycle that started on a replica stays there until a write is refused.
+
+Pass your own `reconnectOnError` to turn both off for that client. `null` restores the ioredis default. Without `INFO` permission there is no role check, and a refused write still reconnects.
+
+A `MULTI` that a replica refuses rejects, and no part of it runs.
+
 ## Configuration
 
 `new RedisLifecycle(options)` takes:
@@ -139,7 +156,7 @@ Unset, `start()` waits for Redis, which suits compose-style boot. Set it under a
 
 An invalid `stopTimeoutMs` or `startTimeoutMs` throws a `RangeError` that starts with the adapter name.
 
-`openRedis(redis, overrides?)` takes a `RedisConnection` and sets `maxRetriesPerRequest: null` and `socketTimeout: 30_000`. A `RedisConnection` is a URL, ioredis options, or `{ url, options }`. With `{ url, options }`, what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Options you pass win over those two. `overrides` win over everything. An adapter uses them for a setting one client needs, such as the timeouts of a blocking connection.
+`openRedis(redis, overrides?)` takes a `RedisConnection` and sets `maxRetriesPerRequest: null`, `socketTimeout: 30_000`, and a `reconnectOnError` for [failovers](#after-a-failover). A `RedisConnection` is a URL, ioredis options, or `{ url, options }`. With `{ url, options }`, what the URL states wins, such as host, port, credentials, database, and TLS, and the options set the rest. Options you pass win over those three. `overrides` win over everything. An adapter uses them for a setting one client needs, such as the timeouts of a blocking connection.
 
 `sleep(ms, signal?)` resolves after `ms` or as soon as `signal` aborts. Use it for backoff. It never rejects and leaves no timer or listener.
 

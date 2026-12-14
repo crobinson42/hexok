@@ -1,5 +1,6 @@
 import type { Redis } from 'ioredis';
 import { LifecycleError, messages } from './errors.js';
+import { onReadOnly, watchFailover } from './failover.js';
 import { consoleSink, type LogSink } from './log-sink.js';
 import { redactArguments } from './redact-arguments.js';
 import { settleWithin } from './timing.js';
@@ -66,6 +67,8 @@ interface Session<Clients> {
   readonly opening: AbortController;
   /** Rejects guarded commands that are still pending. `stop()` aborts it after cleanup. */
   readonly guard: AbortController;
+  /** Ends the watch for a failover. Set once ready. */
+  unwatch: (() => void) | undefined;
   inflight: number;
   onIdle: (() => void) | undefined;
 }
@@ -214,6 +217,7 @@ export class RedisLifecycle<
       connections: new Map(),
       opening: new AbortController(),
       guard: new AbortController(),
+      unwatch: undefined,
       inflight: 0,
       onIdle: undefined,
     };
@@ -229,6 +233,7 @@ export class RedisLifecycle<
       for (const client of session.connections.keys()) {
         this.#watchEnd(session, client);
       }
+      this.#watchFailover(session);
       onReady?.(clients);
     } catch (error) {
       // Once stop() begins, it closes the clients itself.
@@ -275,6 +280,7 @@ export class RedisLifecycle<
   #discard(session: Session<Clients>): void {
     this.#session = undefined;
     this.#state = 'idle';
+    session.unwatch?.();
     for (const client of session.connections.keys()) client.disconnect();
   }
 
@@ -284,6 +290,7 @@ export class RedisLifecycle<
   ): Promise<void> {
     const wasReady = this.#state === 'ready';
     this.#state = 'stopping';
+    session.unwatch?.();
     const deadline = Date.now() + this.#stopTimeoutMs;
     const remaining = () => Math.max(0, deadline - Date.now());
     session.opening.abort(
@@ -376,6 +383,12 @@ export class RedisLifecycle<
     };
     // This listener stays after stop(). ioredis can emit while a socket closes, and with no listener it prints "Unhandled error event".
     client.on('error', onError);
+    onReadOnly(client, () => {
+      this.#logger.warn(
+        messages.readOnly(this.#adapter, connection),
+        logFields,
+      );
+    });
     session.connections.set(client, logFields);
   }
 
@@ -395,6 +408,29 @@ export class RedisLifecycle<
       );
     };
     client.on('end', onEnd);
+  }
+
+  /** Reconnects the session's clients after a failover that left their connections open. The first client asks Redis for its role. */
+  #watchFailover(session: Session<Clients>): void {
+    const [client] = Object.values(session.clients);
+    if (client === undefined) return;
+    const warn = (
+      about: Redis,
+      message: (adapter: string, connection: string) => string,
+    ) => {
+      const fields = session.connections.get(about);
+      if (fields === undefined) return;
+      this.#logger.warn(message(this.#adapter, fields.connection), fields);
+    };
+    session.unwatch = watchFailover({
+      client,
+      others: () =>
+        [...session.connections.keys()].filter((other) => other !== client),
+      onReplica: () => warn(client, messages.becameReplica),
+      onMoved: (clients) => {
+        for (const other of clients) warn(other, messages.followsPrimary);
+      },
+    });
   }
 
   #guarded<T>(

@@ -4,6 +4,8 @@ export {
   documentedAclRules,
   withAclUser,
 } from './acl-user.js';
+export { hasDocker, RedisFailover, until } from './failover.js';
+export { describeFailover } from './failover-suite.js';
 export {
   describeRedisLifecycle,
   type LifecycleSubject,

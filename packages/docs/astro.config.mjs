@@ -18,6 +18,7 @@ export default defineConfig({
           items: [
             'index',
             { label: 'Company infrastructure', slug: 'infrastructure' },
+            { label: 'What happens in an outage', slug: 'outages' },
           ],
         },
         {

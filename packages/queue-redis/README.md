@@ -163,6 +163,7 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 | --- | --- | --- |
 | A connection error | `error` | `adapter`, `connection` |
 | A connection that ended after `start()` | `error` | `adapter`, `connection` |
+| The server became a replica or the primary changed, so the connection reconnects | `warn` | `adapter`, `connection` |
 | `QUIT` fails during `stop()` | `error` | `adapter`, `connection` |
 | The stop cleanup threw | `error` | `adapter` |
 | A failed `XREADGROUP`, `XCLAIM`, `XAUTOCLAIM`, `XPENDING`, group recreate, or consumer removal | `error` | `adapter`, `connection`, `topic`, `group` |
@@ -195,6 +196,7 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 - During an outage, ioredis holds commands such as `XADD` and the group create in its offline queue. They wait for Redis. On `stop()`, a command queued that way rejects with `StoppedBeforeReply`.
 - When a connection closes, ioredis sends the doorbell's read again once it reconnects, so the doorbell resumes without a restart. A test proves it for a dropped connection and for an outage that refuses connections and then recovers. Until the reconnect, the read does not settle, so `stop()`, and `unsubscribe()` of the last subscription, end it themselves.
 - A network can drop a connection without closing it. When Redis does not answer a command for 30 seconds, the connection is replaced, the error is logged, and the unanswered commands are sent again. You do not need to set a timeout. Redis may have run a command before the connection went silent, so a publish can be written twice. The doorbell is replaced after `blockMs` plus 10 seconds.
+- After a failover, the old primary can stay up as a read-only replica and keep the connection open. This adapter reconnects to the address you gave it when Redis refuses a write, or within 30 seconds when nothing writes. The refused publish is sent again. Redis replicates asynchronously, so a message published just before a failover can be missing on the new primary. See [What happens in an outage](https://crobinson42.github.io/hexok/outages/).
 - `unsubscribe()` stops waiting after `stopTimeoutMs`. When it stops waiting for handlers, it logs at `warn` with reason `timeout` and leaves the consumer for `maintain()`. When it stops waiting for Redis to remove the consumer, it logs an `error`, and `maintain()` removes the consumer later. If Redis runs the late removal, the script still keeps a consumer that owns entries.
 - When the commands connection is not ready, `stop()` and `unsubscribe()` skip removing the consumer and log at `warn` with reason `not_ready`, and `stop()` skips `QUIT` and disconnects. `maintain()` removes a consumer left that way.
 - When Redis is unreachable, the process can stay alive for the ioredis `disconnectTimeout` after `stop()` resolves. That is 2 seconds by default. Set `disconnectTimeout` in the `redis` options to shorten it.
@@ -248,7 +250,7 @@ The key patterns follow `keyPrefix` and `delayedPrefix`. Scripts run with this u
 
 A process with one role can drop the rest. `maintain()` is the only user of `+scan`, `+del`, `+xinfo|stream`, and `+xgroup|destroy`.
 
-- `+info` is the ioredis ready check, on every connection. `+client|setinfo` is the ioredis client tag. ioredis ignores a refused `CLIENT SETINFO`, but `ACL LOG` records each refusal.
+- `+info` is the ioredis ready check, on every connection, and the check for a failover every 30 seconds. `+client|setinfo` is the ioredis client tag. ioredis ignores a refused `CLIENT SETINFO`, but `ACL LOG` records each refusal.
 - Redis 7.0 rejects `+client|setinfo` in `ACL SETUSER`, because it has no such subcommand. Remove that rule on 7.0.
 - `HELLO`, `AUTH`, and `QUIT` need no rule. Redis does not check them against the ACL.
 - Add `+select` when the URL names a database, and `+client|setname` when `connectionName` is set.

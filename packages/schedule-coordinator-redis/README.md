@@ -76,6 +76,7 @@ Every log carries `adapter: 'schedule'`. `connection` is `commands`, and appears
 | Event | Level | Fields |
 | --- | --- | --- |
 | A connection error, or a connection that ended after `start()` | `error` | `adapter`, `connection` |
+| The server became a replica or the primary changed, so the connection reconnects | `warn` | `adapter`, `connection` |
 | A lock `SET`, renew, or release failed | `error` | `adapter`, `connection`, `job` |
 | A lock command that `stop()` cut short | `warn` | `adapter`, `connection`, `job`, `code` |
 | The lock `SET` was answered too late to run the tick, so the lock was released | `warn` | `adapter`, `connection`, `job` |
@@ -95,6 +96,7 @@ Every log carries `adapter: 'schedule'`. `connection` is `commands`, and appears
 - If `retryStrategy` gives up after `start()`, the connection ends and is logged at `error`. `state` stays `ready` and commands fail until `stop()` and `start()`. The default `retryStrategy` never gives up.
 - During an outage, a tick's `SET` waits in the ioredis offline queue. When Redis answers, the tick runs only if it got the lock and the lock is still valid with its margin. A `SET` answered later than the TTL less the margin releases the lock and skips the tick.
 - A network can drop a connection without closing it. When Redis does not answer a command for 30 seconds, the connection is replaced, the error is logged, and the unanswered commands are sent again. You do not need to set a timeout.
+- After a failover, the old primary can stay up as a read-only replica and keep the connection open. This adapter reconnects to the address you gave it when Redis refuses a write, or within 30 seconds when nothing writes. Redis replicates asynchronously, so a lock taken just before a failover can be missing on the new primary, and another process can then run the job too. See [What happens in an outage](https://crobinson42.github.io/hexok/outages/).
 - A tick whose renews do not answer aborts before its lock can expire, because another process may take the lock then.
 - `stop()` resolves within `stopTimeoutMs` while Redis refuses connections, stops answering, or the client is reconnecting. Commands still pending are logged with `StoppedBeforeReply`.
 - A lock that `stop()` could not release expires after `lockTtlSec`. That is safe. The lock only holds other processes off this job until then. It never makes a job run twice, and the next tick after it expires runs normally.
@@ -111,7 +113,7 @@ ACL SETUSER hexok-sched on >CHANGE_ME resetchannels ~hexok:sched:* -@all +set +g
 
 The key pattern follows `keyPrefix`. Taking a lock uses `+set`. Renew and release are scripts, and scripts run with this user's rights. So they need `+eval`, plus the `+get`, `+expire`, and `+del` they send.
 
-- `+info` is the ioredis ready check, on every connection. `+client|setinfo` is the ioredis client tag. ioredis ignores a refused `CLIENT SETINFO`, but `ACL LOG` records each refusal.
+- `+info` is the ioredis ready check, on every connection, and the check for a failover every 30 seconds. `+client|setinfo` is the ioredis client tag. ioredis ignores a refused `CLIENT SETINFO`, but `ACL LOG` records each refusal.
 - Redis 7.0 rejects `+client|setinfo` in `ACL SETUSER`, because it has no such subcommand. Remove that rule on 7.0.
 - `HELLO`, `AUTH`, and `QUIT` need no rule. Redis does not check them against the ACL.
 - Add `+select` when the URL names a database, and `+client|setname` when `connectionName` is set.

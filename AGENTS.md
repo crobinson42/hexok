@@ -70,6 +70,8 @@ docker run --rm -p 6379:6379 redis:7.2
 REDIS_URL=redis://127.0.0.1:6379 npm run test
 ```
 
+Files named `failover.integration.test.ts` also need Docker. Each test starts its own primary and replica, because a role belongs to the whole server. They skip when Docker does not answer. Set `REDIS_IMAGE=redis:6.2` to run them on another version.
+
 ## Code
 
 - Biome formats and lints. Single quotes, semicolons, trailing commas, two spaces.

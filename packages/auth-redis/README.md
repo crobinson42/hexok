@@ -60,6 +60,8 @@ To debug a session, hash its id with `sessionKey(id, keyPrefix)`, then use `HGET
 
 A network can drop a connection without closing it. When Redis does not answer a command for 30 seconds, the connection is replaced, the error is logged, and the unanswered commands are sent again. You do not need to set a timeout.
 
+After a failover, the old primary can stay up as a read-only replica and keep the connection open. This adapter reconnects to the address you gave it when Redis refuses a write, or within 30 seconds when nothing writes. Until then, a session opened through the new primary reads as `ended` here. See [What happens in an outage](https://crobinson42.github.io/hexok/outages/).
+
 ## ACL
 
 This is the least-privilege user for this adapter. Replace `CHANGE_ME`.
@@ -70,7 +72,7 @@ ACL SETUSER hexok-session on >CHANGE_ME resetchannels ~hexok:session:* -@all +hs
 
 The key pattern follows `keyPrefix`. `open` and `resolve` are scripts, and scripts run with this user's rights. So they need `+eval`, plus the `+hset`, `+hmget`, `+pexpire`, and `+del` they send. `close` sends `+del`.
 
-- `+info` is the ioredis ready check, on every connection. `+client|setinfo` is the ioredis client tag. ioredis ignores a refused `CLIENT SETINFO`, but `ACL LOG` records each refusal.
+- `+info` is the ioredis ready check, on every connection, and the check for a failover every 30 seconds. `+client|setinfo` is the ioredis client tag. ioredis ignores a refused `CLIENT SETINFO`, but `ACL LOG` records each refusal.
 - Redis 7.0 rejects `+client|setinfo` in `ACL SETUSER`, because it has no such subcommand. Remove that rule on 7.0.
 - `HELLO`, `AUTH`, and `QUIT` need no rule. Redis does not check them against the ACL.
 - Add `+select` when the URL names a database, and `+client|setname` when `connectionName` is set.

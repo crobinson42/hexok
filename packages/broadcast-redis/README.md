@@ -71,6 +71,7 @@ Every entry carries `adapter: 'broadcast'`. `connection` is `publisher` or `subs
 | Event | Level | Fields |
 | --- | --- | --- |
 | A connection error, such as a failed connect attempt during `start()` or an outage, or a connection that ended after `start()` | `error` | `adapter`, `connection` |
+| The server became a replica or the primary changed, so the connection reconnects | `warn` | `adapter`, `connection` |
 | `QUIT` fails during `stop()` | `error` | `adapter`, `connection` |
 | A message fails to decode. The message is dropped. | `error` | `adapter`, `channel` |
 | A handler throws or rejects | `error` | `adapter`, `channel` |
@@ -85,6 +86,7 @@ Errors returned to the caller are not logged. This adapter runs no background co
 - During an outage, ioredis holds `publish()`, `subscribe()`, and `unsubscribe()` in its offline queue until Redis returns. On `stop()`, a `publish()` or `subscribe()` queued that way rejects with `StoppedBeforeReply`, and an `unsubscribe()` resolves.
 - With `enableOfflineQueue: false` in the `redis` options, a command during an outage fails at once instead. `subscribe()` right after `start()` still works, because it waits for the new subscriber to be ready.
 - A network can drop a connection without closing it. When Redis does not answer a command for 30 seconds, the connection is replaced, the error is logged, and the unanswered commands are sent again. You do not need to set a timeout. A subscriber that is only listening has no command to wait for, so TCP keepalive finds its dead connection instead, after about 40 seconds on Linux.
+- After a failover, the old primary can stay up as a read-only replica and keep the connection open. This adapter reconnects to the address you gave it when Redis refuses a write, or within 30 seconds when nothing writes. Messages sent through the new primary until then do not reach this process. See [What happens in an outage](https://crobinson42.github.io/hexok/outages/).
 - ioredis subscribes again after it reconnects. Messages published while the subscriber was disconnected are lost.
 - A Redis that accepts connections and does not answer never replies to `QUIT`. The connection is disconnected when `stopTimeoutMs` runs out.
 - After `stop()` resolves, ioredis can hold a half-closed socket to an unreachable Redis for its `disconnectTimeout`. That is 2 seconds by default, and it can keep the process alive. Set `disconnectTimeout` in the `redis` options to shorten it.
@@ -99,7 +101,7 @@ ACL SETUSER hexok-broadcast on >CHANGE_ME resetchannels &hexok:broadcast:* -@all
 
 The channel pattern follows `channelPrefix`. This adapter stores no keys and runs no scripts. `publish()` uses `+publish`. `subscribe()` and `unsubscribe()` use `+subscribe` and `+unsubscribe`.
 
-- `+info` is the ioredis ready check, on every connection. `+client|setinfo` is the ioredis client tag. ioredis ignores a refused `CLIENT SETINFO`, but `ACL LOG` records each refusal.
+- `+info` is the ioredis ready check, on every connection, and the check for a failover every 30 seconds. `+client|setinfo` is the ioredis client tag. ioredis ignores a refused `CLIENT SETINFO`, but `ACL LOG` records each refusal.
 - Redis 7.0 rejects `+client|setinfo` in `ACL SETUSER`, because it has no such subcommand. Remove that rule on 7.0.
 - `HELLO`, `AUTH`, and `QUIT` need no rule. Redis does not check them against the ACL.
 - Add `+select` when the URL names a database, and `+client|setname` when `connectionName` is set.

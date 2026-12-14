@@ -54,6 +54,34 @@ describe('openRedis', () => {
     expect(client.options.socketTimeout).toBeUndefined();
   });
 
+  it('reconnects for a write a replica refused, and not for an error that quotes the word', () => {
+    const refusals = [
+      "READONLY You can't write against a read only replica.",
+      "READONLY You can't write against a read only replica. script: 2c8, on @user_script:1.",
+      "ERR Error running script (call to f_2c8): @user_script:1: @user_script: 1: -READONLY You can't write against a read only replica. ",
+    ];
+    for (const message of refusals) {
+      const { reconnectOnError } = open({ lazyConnect: true }).options;
+      expect(reconnectOnError?.(new Error(message))).toBe(2);
+    }
+    const others = [
+      "ERR unknown command 'SETT', with args beginning with: 'READONLY' ",
+      'WRONGTYPE Operation against a key holding the wrong kind of value',
+    ];
+    for (const message of others) {
+      const { reconnectOnError } = open({ lazyConnect: true }).options;
+      expect(reconnectOnError?.(new Error(message))).toBe(false);
+    }
+  });
+
+  it('lets options replace or turn off reconnectOnError', () => {
+    const own = () => false;
+    for (const reconnectOnError of [own, null]) {
+      const client = open({ lazyConnect: true, reconnectOnError });
+      expect(client.options.reconnectOnError).toBe(reconnectOnError);
+    }
+  });
+
   it('takes a URL with options, and what the URL states wins', () => {
     const client = open({
       url: 'rediss://app:secret@cache.internal:6380/4',

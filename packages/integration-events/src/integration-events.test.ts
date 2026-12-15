@@ -9,9 +9,10 @@ import { Adapter, CodedError, EventHandler } from 'hexok';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Contract } from './contract.js';
+import { createIntegrationDispatcher } from './dispatcher.js';
 import type { IntegrationMeta } from './envelope.js';
 import { Message } from './message.js';
-import { IntegrationPublisher } from './publisher.js';
+import { IntegrationPublisher, prepareIntegrationEvent } from './publisher.js';
 import { IntegrationSubscriber, type ParkInput } from './subscriber.js';
 
 class InvoicePaid extends Message(
@@ -144,6 +145,165 @@ let publisher: IntegrationPublisher<typeof Billing>;
 beforeEach(() => {
   queue = new MemoryQueue();
   publisher = new IntegrationPublisher(Billing, { queue });
+});
+
+describe('one entry per integration event', () => {
+  const paid = new InvoicePaidV2({
+    invoiceId: 'inv_1',
+    amount: { cents: 500, currency: 'USD' },
+  });
+  const entry = prepareIntegrationEvent(Billing, paid, {
+    id: 'evt_1',
+    time,
+    subject: 'inv_1',
+  });
+  const [v2, v1] = entry.payload;
+  const ignore = [InvoiceVoided.token] as const;
+  class Sync extends EventHandler('sync', InvoicePaid) {
+    readonly seen: Array<{ event: InvoicePaid; meta?: IntegrationMeta }> = [];
+    handle(event: InvoicePaid, meta?: IntegrationMeta) {
+      this.seen.push({ event, ...(meta && { meta }) });
+    }
+  }
+
+  it('bundles the same envelopes the ordinary publisher sends separately', async () => {
+    await publisher.publish(paid, { id: 'evt_1', time, subject: 'inv_1' });
+    expect(entry).toEqual({
+      topic: 'billing.invoices',
+      id: 'evt_1',
+      payload: queue.published.map((item) => item.payload),
+    });
+    expect(entry.payload.map((item) => item.version)).toEqual([2, 1]);
+    expect(() =>
+      prepareIntegrationEvent(
+        Billing,
+        // @ts-expect-error Only the newest version can be prepared.
+        new InvoicePaid({ invoiceId: 'inv_1', amountCents: 10 }),
+      ),
+    ).toThrow('has a newer version');
+    expect(() =>
+      prepareIntegrationEvent(
+        Billing,
+        new InvoiceVoided({ invoiceId: 1 } as never),
+      ),
+    ).toThrow('validation failed');
+  });
+
+  it('allows an older contract to select its version once and passes the attempt signal', async () => {
+    class Older extends Contract('billing', {
+      invoices: [InvoicePaid, InvoiceVoided],
+    }) {}
+    const sync = new Sync();
+    const dispatch = createIntegrationDispatcher(Older, 'invoices', {
+      handlers: [sync],
+      ignore,
+    });
+    const { signal } = new AbortController();
+    await dispatch({ ...entry, signal });
+    await dispatch(
+      prepareIntegrationEvent(
+        Billing,
+        new InvoiceVoided({ invoiceId: 'inv_1' }),
+      ),
+    );
+    expect(sync.seen).toHaveLength(1);
+    expect(sync.seen[0]?.event).toBeInstanceOf(InvoicePaid);
+    expect(sync.seen[0]?.event.payload).toEqual({
+      invoiceId: 'inv_1',
+      amountCents: 500,
+    });
+    expect(sync.seen[0]?.meta).toEqual({
+      id: 'evt_1',
+      source: 'billing',
+      time: time.toISOString(),
+      subject: 'inv_1',
+      signal,
+    });
+  });
+
+  it('requires exactly one route per type on the selected topic', () => {
+    const sync = new Sync();
+    const newer = { token: 'newer', event: InvoicePaidV2, handle() {} };
+    expect(() =>
+      createIntegrationDispatcher(Billing, 'invoices', { handlers: [sync] }),
+    ).toThrow('missing handler or ignore for "invoice.voided"');
+    expect(() =>
+      createIntegrationDispatcher(Billing, 'invoices', {
+        handlers: [sync, newer],
+        ignore,
+      }),
+    ).toThrow('duplicate route');
+    expect(() =>
+      createIntegrationDispatcher(Billing, 'invoices', {
+        handlers: [sync],
+        ignore: [InvoicePaid.token, ...ignore],
+      }),
+    ).toThrow('duplicate route');
+    expect(() =>
+      createIntegrationDispatcher(Billing, 'invoices', {
+        handlers: [sync],
+        // @ts-expect-error Ignores name types on this topic.
+        ignore: ['customer.created'],
+      }),
+    ).toThrow('unknown type');
+    expect(() =>
+      createIntegrationDispatcher(Billing, 'customers', {
+        // @ts-expect-error InvoicePaid is on invoices.
+        handlers: [sync],
+      }),
+    ).toThrow('invalid handler');
+  });
+
+  it('rejects invalid bundles before dispatch, including those with an ignored first type', async () => {
+    const sync = new Sync();
+    const dispatch = createIntegrationDispatcher(Billing, 'invoices', {
+      handlers: [sync],
+      ignore,
+    });
+    await expect(
+      dispatch({ ...entry, topic: 'billing.customers' }),
+    ).rejects.toThrow('expected topic');
+    for (const payload of [
+      v1,
+      [],
+      [null],
+      [v2],
+      [v1, v1],
+      [v1, v2],
+      [v1, null],
+      [{ ...v1, source: 'other' }],
+      [{ ...v1, type: 'unknown' }],
+      [{ ...v2, type: InvoiceVoided.token }, v1],
+      [v2, { ...v1, id: 'different' }],
+      [v2, { ...v1, subject: 'different' }],
+      [v2, { ...v1, time: 'different' }],
+      [v2, { ...v1, data: {} }],
+    ]) {
+      await expect(dispatch({ ...entry, payload })).rejects.toThrow();
+    }
+    expect(sync.seen).toEqual([]);
+  });
+
+  it('propagates cancellation and handler failures to the queue', async () => {
+    const failure = new Error('write failed');
+    const dispatch = createIntegrationDispatcher(Billing, 'invoices', {
+      handlers: [
+        {
+          token: 'sync',
+          event: InvoicePaidV2,
+          async handle() {
+            throw failure;
+          },
+        },
+      ],
+      ignore,
+    });
+    const cancelled = new Error('lease lost');
+    await expect(
+      dispatch({ ...entry, signal: AbortSignal.abort(cancelled) }),
+    ).rejects.toBe(cancelled);
+    await expect(dispatch(entry)).rejects.toBe(failure);
+  });
 });
 
 describe('IntegrationPublisher', () => {

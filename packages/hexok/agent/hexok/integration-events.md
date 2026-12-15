@@ -73,13 +73,19 @@ await blog.subscribe({ maxDeliveries: 10, handlers: [new ProjectPost({ posts })]
 
 `service` names the consuming application. Each handler gets the consumer group `<service>:<handler token>`. Give each handler its own token. Delivery is at least once. Make `handle` idempotent with `meta.id`.
 
+## Ordered delivery
+
+When several types must run in order for one aggregate, use `@hexok/ordered-queue`. Register one consumer group per projection before publishing. `prepareIntegrationEvent(Blog, event, options)` returns `{ topic, id, payload }`. Publish the whole array of versions in one `queue.publish(topic, payload, { orderingKey: postId })`. Use the same key and await publishes in order.
+
+Subscribe the group with `handler: createIntegrationDispatcher(Blog, 'posts', { handlers: [new ProjectPost({ posts })] })`. Choose one handler version per type or list the type token in `ignore`. Missing routes throw at setup. An unexpected type, missing version, invalid delivery, or handler failure rejects and holds the key for retry. Honor `meta.signal` and deduplicate with `meta.id`.
+
 ## Versions
 
 - An additive change keeps the version. Consumer schemas accept unknown fields.
 - A breaking change is a new `Message` of the same type and the next version, with `downgrade: { to, map }` to the previous one. Add it to the same topic. One `publish` of the newest version sends every version in the topic.
 - `publish` accepts only the newest version.
-- Retire an old version after every consumer moves. Remove it from the topic and remove the downgrade that targets it. Until a consumer moves, its handler for the retired version receives nothing and logs nothing, and the new contract makes its `subscribe` throw.
+- Retire an old version after every consumer moves. Remove it from the topic and remove the downgrade that targets it. A stale `IntegrationSubscriber` skips the new version. An ordered dispatcher rejects a bundle missing its version.
 
 ## What the application owns
 
-Retention, backfill for a new consumer, order between redeliveries, the outbox, and topic permissions in the broker. Every handler reads every entry on its topic, so keep topics narrow, such as one per aggregate.
+Retention, backfill for a new consumer, publish order, the outbox, and topic permissions in the broker. Keep topics narrow, such as one per aggregate.

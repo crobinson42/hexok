@@ -13,7 +13,7 @@ const consumerFile = join(root, 'declaration-emit.fixture.ts');
 const linkPackageJson = join(linkDir, 'package.json');
 
 const consumer = `
-import { Contract, type ContractEvent, Message } from '@hexok/integration-events';
+import { Contract, type ContractEvent, createIntegrationDispatcher, Message, prepareIntegrationEvent } from '@hexok/integration-events';
 import { z } from 'zod';
 
 export class DealClosed extends Message('deal.closed', 1, z.object({ id: z.string() })) {}
@@ -24,6 +24,11 @@ export const DealOpened = Message('deal.opened', 1, z.object({ id: z.string() })
 export class Crm extends Contract('crm', { deals: [DealClosed, DealClosedV2, DealOpened] }) {}
 export const crm = Contract('crm', { deals: [DealClosed] });
 export const accept = (event: ContractEvent<typeof Crm>) => event;
+export const prepare = (event: ContractEvent<typeof Crm>) => prepareIntegrationEvent(Crm, event);
+export const dispatch = createIntegrationDispatcher(Crm, 'deals', {
+  handlers: [{ token: 'sync', event: DealClosed, handle(event: DealClosed) {} }],
+  ignore: ['deal.opened'],
+});
 `;
 
 const options: ts.CompilerOptions = {

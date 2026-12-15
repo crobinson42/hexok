@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import { RedisOrderedQueue } from '@hexok/ordered-queue-redis';
 import { RedisQueue } from '@hexok/queue-redis';
 import { EventHandler } from 'hexok';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { Contract } from './contract.js';
+import { createIntegrationDispatcher } from './dispatcher.js';
 import type { IntegrationMeta } from './envelope.js';
 import { Message } from './message.js';
-import { IntegrationPublisher } from './publisher.js';
+import { IntegrationPublisher, prepareIntegrationEvent } from './publisher.js';
 import { IntegrationSubscriber } from './subscriber.js';
 
 if (process.env.CI && !process.env.REDIS_URL) {
@@ -37,6 +39,100 @@ class InvoicePaidV2 extends Message(
 class Billing extends Contract('billing', {
   invoices: [InvoicePaid, InvoicePaidV2],
 }) {}
+
+it.skipIf(!redis)(
+  'holds the next event type behind a failed v1 handler in one ordered group only',
+  async () => {
+    class InvoiceVoided extends Message(
+      'invoice.voided',
+      1,
+      z.object({ invoiceId: z.string() }),
+    ) {}
+    class Invoicing extends Contract('billing', {
+      invoices: [InvoicePaid, InvoicePaidV2, InvoiceVoided],
+    }) {}
+    const queue = new RedisOrderedQueue({
+      keyPrefix: `hexok:it:integration-events:${randomUUID()}:`,
+      redis,
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+    });
+    const topic = Invoicing.topics.invoices.name;
+    const crm = { consumerGroup: 'crm' };
+    const analytics = { consumerGroup: 'analytics' };
+    const legacy: string[] = [];
+    const current: string[] = [];
+    let offline = true;
+    class Sync extends EventHandler('sync', InvoicePaid) {
+      handle(event: InvoicePaid) {
+        legacy.push(`paid ${event.payload.amountCents}`);
+        if (offline) throw new Error('CRM offline');
+      }
+    }
+    class RecordPayment extends EventHandler('record', InvoicePaidV2) {
+      handle(event: InvoicePaidV2) {
+        current.push(`paid ${event.payload.amount.currency}`);
+      }
+    }
+    class VoidPayment extends EventHandler('void', InvoiceVoided) {
+      constructor(readonly seen: string[]) {
+        super();
+      }
+      handle(event: InvoiceVoided) {
+        this.seen.push(`void ${event.payload.invoiceId}`);
+      }
+    }
+    try {
+      await queue.start();
+      await queue.registerGroup(topic, { ...crm, maxDeliveries: 1 });
+      await queue.registerGroup(topic, { ...analytics, maxDeliveries: 1 });
+      const invoiceId = 'inv_1';
+      const paid = prepareIntegrationEvent(
+        Invoicing,
+        new InvoicePaidV2({
+          invoiceId,
+          amount: { cents: 500, currency: 'USD' },
+        }),
+      );
+      const voided = prepareIntegrationEvent(
+        Invoicing,
+        new InvoiceVoided({ invoiceId }),
+      );
+      const id = await queue.publish(paid.topic, paid.payload, {
+        orderingKey: invoiceId,
+      });
+      await queue.publish(voided.topic, voided.payload, {
+        orderingKey: invoiceId,
+      });
+      await queue.subscribe(topic, {
+        ...crm,
+        concurrency: 2,
+        handler: createIntegrationDispatcher(Invoicing, 'invoices', {
+          handlers: [new Sync(), new VoidPayment(legacy)],
+        }),
+      });
+      await queue.subscribe(topic, {
+        ...analytics,
+        handler: createIntegrationDispatcher(Invoicing, 'invoices', {
+          handlers: [new RecordPayment(), new VoidPayment(current)],
+        }),
+      });
+      const block = await vi.waitUntil(
+        async () => (await queue.blocked(topic, crm)).items[0],
+        { timeout: 3000 },
+      );
+      await waitFor(() => current.length === 2);
+      expect(block.id).toBe(id);
+      expect(legacy).toEqual(['paid 500']);
+      expect(current).toEqual(['paid USD', 'void inv_1']);
+      offline = false;
+      await queue.resolve(topic, { ...block, action: 'retry' });
+      await waitFor(() => legacy.length === 3);
+      expect(legacy).toEqual(['paid 500', 'paid 500', 'void inv_1']);
+    } finally {
+      await queue.stop();
+    }
+  },
+);
 
 async function waitFor(check: () => boolean): Promise<void> {
   const started = Date.now();

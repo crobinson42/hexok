@@ -23,6 +23,7 @@ Each package's README is its docs page. A row's cue says when to propose the ins
 | `hexok` | | The primitives. Every project has it. |
 | `@hexok/typebox` | | TypeBox 1 schemas. Wrap with `typebox(schema)` or `typeboxDecode(schema)` before `Schema`, `Entity`, or `Event`. |
 | `@hexok/queue` | `@hexok/queue-redis` | Work that outlives the request or runs in another process: durable delivery, retry, a worker. |
+| `@hexok/ordered-queue` | `@hexok/ordered-queue-redis` | Process work in order per key and consumer group. Register groups before publishing. Exhausted retries block that key until resolved. |
 | `@hexok/broadcast` | `@hexok/broadcast-redis` | Fan-out to every running instance, at most once. Not durable. |
 | `@hexok/email` | `@hexok/email-resend`, `@hexok/email-mailgun` | Sending mail through an `EmailSender` port. |
 | `@hexok/sms` | `@hexok/sms-twilio` | Sending text messages through an `SmsSender` port. |

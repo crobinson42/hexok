@@ -25,6 +25,8 @@ export interface IntegrationMeta {
   readonly source: string;
   readonly time: string;
   readonly subject?: string;
+  /** Cancellation of the current attempt, when supplied to the dispatcher. */
+  readonly signal?: AbortSignal;
 }
 
 /** The envelope, or `undefined` when `value` is not one. */
@@ -43,13 +45,15 @@ export function readEnvelope(value: unknown): IntegrationEnvelope | undefined {
   return value as IntegrationEnvelope;
 }
 
-export function metaOf(envelope: IntegrationEnvelope): IntegrationMeta {
-  const meta = {
+export function metaOf(
+  envelope: IntegrationEnvelope,
+  signal?: AbortSignal,
+): IntegrationMeta {
+  return {
     id: envelope.id,
     source: envelope.source,
     time: envelope.time,
+    ...(envelope.subject !== undefined ? { subject: envelope.subject } : {}),
+    ...(signal !== undefined ? { signal } : {}),
   };
-  return envelope.subject === undefined
-    ? meta
-    : { ...meta, subject: envelope.subject };
 }

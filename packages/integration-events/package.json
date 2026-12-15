@@ -46,6 +46,7 @@
     "hexok": "^2.2.5"
   },
   "devDependencies": {
+    "@hexok/ordered-queue-redis": "^0.0.0",
     "@hexok/queue-redis": "^4.0.0",
     "zod": "^4.6.7"
   }

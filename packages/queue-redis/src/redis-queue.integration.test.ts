@@ -1413,7 +1413,16 @@ describe.skipIf(!process.env.REDIS_URL)('RedisQueue retention', () => {
   });
 });
 
-describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
+// Redis 6.2 logs ioredis's optional CLIENT MAINT_NOTIFICATIONS probe as an ACL refusal.
+function aclOptions(target: string) {
+  return target === 'REDIS62_URL'
+    ? { maintNotifications: 'disabled' as const }
+    : {};
+}
+
+describe.each(recoveryTargets)('RedisQueue ACL on %s', (name, url) => {
+  const options = aclOptions(name);
+
   it.skipIf(!url)(
     'a publisher runs with only the rules the README lists for publish() and the cleanup script',
     async () => {
@@ -1444,7 +1453,7 @@ describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
           const errors: unknown[] = [];
           const queue = new RedisQueue({
             keepUnfinishedFor: { hours: 1 },
-            redis: user.url,
+            redis: { url: user.url, options },
             keyPrefix,
             delayedPrefix,
             logger: {
@@ -1460,9 +1469,7 @@ describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
           await queue.publish('jobs', { n: 2 }, { delayMs: 60_000 });
           await queue.stop();
           expect(errors).toEqual([]);
-          // Redis 6.2 has no CLIENT SETINFO, which ioredis sends and ignores when it is refused.
-          const refused = (await user.refusals()).map((each) => each.object);
-          expect(refused.filter((each) => each !== 'client')).toEqual([]);
+          expect(await user.refusals()).toEqual([]);
         });
         expect(await admin.xlen(key)).toBe(1);
       } finally {
@@ -1543,7 +1550,7 @@ describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
           const errors: unknown[] = [];
           const queue = new RedisQueue({
             keepUnfinishedFor: 'forever',
-            redis: user.url,
+            redis: { url: user.url, options },
             keyPrefix,
             visibilityMs: 300,
             blockMs: 50,
@@ -1584,7 +1591,7 @@ describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
             'workers',
             'hexok:crashed',
           );
-          const cleaner = new Redis(user.url);
+          const cleaner = new Redis(user.url, options);
           await cleanTopic(
             cleaner,
             {
@@ -1605,7 +1612,7 @@ describe.each(recoveryTargets)('RedisQueue ACL on %s', (_name, url) => {
           );
 
           // The script for a pending entry gone from the stream. Redis 7 drops such an entry itself, so the queue reaches this only on 6.2.
-          const client = new Redis(user.url);
+          const client = new Redis(user.url, options);
           const goneKey = keys[1] ?? '';
           await client.xgroup('CREATE', goneKey, 'workers', '0', 'MKSTREAM');
           const goneId = await client.xadd(goneKey, '*', 'payload', '{}');
@@ -1829,6 +1836,40 @@ describe.each(recoveryTargets)(
     );
 
     it.skipIf(!url)(
+      'a failed delayed write leaves the original retry pending',
+      async () => {
+        const admin = new Redis(url ?? '');
+        const stream = `${newPrefix()}jobs`;
+        const delayed = `${newDelayedPrefix()}jobs`;
+        const group = 'workers';
+        try {
+          await admin.xgroup('CREATE', stream, group, '0', 'MKSTREAM');
+          const id = (await admin.xadd(stream, '*', 'payload', '{}')) ?? '';
+          await admin.xreadgroup('GROUP', group, 'c', 'STREAMS', stream, '>');
+          const { member } = delayedMember('{}', false, group);
+          const retry = () =>
+            retryLater(
+              admin,
+              { stream, delayed },
+              { group, id },
+              { delayMs: 5000, member },
+            );
+          await admin.set(delayed, 'not a sorted set');
+          await expect(retry()).rejects.toThrow('WRONGTYPE');
+          expect((await admin.xpending(stream, group))[0]).toBe(1);
+
+          await admin.del(delayed);
+          expect(await retry()).toBe(true);
+          expect((await admin.xpending(stream, group))[0]).toBe(0);
+          expect(await admin.zcard(delayed)).toBe(1);
+        } finally {
+          await admin.del(stream, delayed);
+          await admin.quit();
+        }
+      },
+    );
+
+    it.skipIf(!url)(
       'the retry script acks the entry and adds its replacement in one call, once',
       async () => {
         const admin = new Redis(url ?? '');
@@ -1862,7 +1903,17 @@ describe.each(recoveryTargets)(
           expect(Number(scored[1])).toBeLessThanOrEqual(
             (await redisNow(admin)) + 5000,
           );
-          // The entry is no longer pending, so a second call adds nothing.
+          // Replaying the same command after a lost reply must keep the original due time.
+          expect(
+            await retryLater(
+              admin,
+              { stream, delayed },
+              { group: 'workers', id },
+              { delayMs: 10000, member },
+            ),
+          ).toBe(false);
+          expect(await admin.zscore(delayed, member)).toBe(scored[1]);
+          // The entry is no longer pending, so a different replacement adds nothing.
           expect(
             await retryLater(
               admin,
@@ -1871,7 +1922,31 @@ describe.each(recoveryTargets)(
               { delayMs: 5000, member: delayedMember('{}', false).member },
             ),
           ).toBe(false);
-          expect(await admin.zcard(delayed)).toBe(1);
+          expect(await admin.zrange(delayed, '0', '-1')).toEqual([member]);
+        } finally {
+          await admin.del(stream, delayed);
+          await admin.quit();
+        }
+      },
+    );
+
+    it.skipIf(!url)(
+      'the retry script removes its replacement when XACK fails',
+      async () => {
+        const admin = new Redis(url ?? '');
+        const stream = `${newPrefix()}jobs`;
+        const delayed = `${newDelayedPrefix()}jobs`;
+        try {
+          await admin.set(stream, 'not a stream');
+          await expect(
+            retryLater(
+              admin,
+              { stream, delayed },
+              { group: 'workers', id: '1-0' },
+              { delayMs: 5000, member: delayedMember('{}', false).member },
+            ),
+          ).rejects.toThrow('WRONGTYPE');
+          expect(await admin.zcard(delayed)).toBe(0);
         } finally {
           await admin.del(stream, delayed);
           await admin.quit();
@@ -2299,7 +2374,7 @@ console.log(calls);
   },
 );
 
-describe.each(recoveryTargets)('RedisQueue delay ACL on %s', (_name, url) => {
+describe.each(recoveryTargets)('RedisQueue delay ACL on %s', (name, url) => {
   it.skipIf(!url)(
     'runs delayed publish, promote, and the retry script as the documented user with no refusal',
     async () => {
@@ -2315,7 +2390,7 @@ describe.each(recoveryTargets)('RedisQueue delay ACL on %s', (_name, url) => {
           const errors: unknown[] = [];
           const queue = new RedisQueue({
             keepUnfinishedFor: 'forever',
-            redis: user.url,
+            redis: { url: user.url, options: aclOptions(name) },
             keyPrefix,
             delayedPrefix,
             promoteMs: 50,

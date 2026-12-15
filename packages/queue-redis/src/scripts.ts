@@ -214,14 +214,18 @@ export async function addDelayed(
  * Acks entry `ARGV[2]` of the stream `KEYS[1]` for group `ARGV[1]`, and adds its replacement `ARGV[4]` to the delayed set `KEYS[2]`, due `ARGV[3]` ms from now on the Redis clock.
  * It adds nothing and replies 0 when the entry was no longer pending, so a retry is never doubled.
  */
-// Atomic, so there is no moment when both the entry and its replacement exist, or neither does.
+// Redis scripts do not roll back earlier writes on error. Store the replacement before XACK.
+// NX keeps a replay after a lost reply from rescheduling or removing the first call's member.
 export const retryLaterScript = `
-if redis.call('XACK', KEYS[1], ARGV[1], ARGV[2]) == 0 then
+${redisNow}
+if redis.call('ZADD', KEYS[2], 'NX', now + tonumber(ARGV[3]), ARGV[4]) == 0 then
   return 0
 end
-${redisNow}
-redis.call('ZADD', KEYS[2], now + tonumber(ARGV[3]), ARGV[4])
-return 1
+local ack = redis.pcall('XACK', KEYS[1], ARGV[1], ARGV[2])
+if ack ~= 1 then
+  redis.call('ZREM', KEYS[2], ARGV[4])
+end
+return ack
 `;
 
 /** Resolves false when the entry was no longer pending and no replacement was added. */

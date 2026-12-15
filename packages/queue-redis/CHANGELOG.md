@@ -1,5 +1,11 @@
 # @hexok/queue-redis
 
+## 4.0.2
+
+### Patch Changes
+
+- [#88](https://github.com/crobinson42/hexok/pull/88) [`48559a7`](https://github.com/crobinson42/hexok/commit/48559a7976ae412383323fe631f516e7065b43fc) Thanks [@crobinson42](https://github.com/crobinson42)! - A `{ retryInMs }` result leaves the original entry pending when Redis cannot store its replacement. The retry script used to acknowledge the entry before the write, so a failed write lost the retry.
+
 ## 4.0.1
 
 ### Patch Changes

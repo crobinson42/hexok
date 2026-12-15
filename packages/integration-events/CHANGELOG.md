@@ -1,5 +1,11 @@
 # @hexok/integration-events
 
+## 0.3.0
+
+### Minor Changes
+
+- [#88](https://github.com/crobinson42/hexok/pull/88) [`e568d54`](https://github.com/crobinson42/hexok/commit/e568d54f0b4281bac1ffa16c026d6fa1007e23ba) Thanks [@crobinson42](https://github.com/crobinson42)! - Add `prepareIntegrationEvent` and `createIntegrationDispatcher` for ordered delivery. Publish all versions in one entry and route each event type to one handler or an explicit ignore. Document the helpers in the agent reference.
+
 ## 0.2.6
 
 ### Patch Changes

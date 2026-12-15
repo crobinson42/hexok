@@ -1,5 +1,13 @@
 # hexok
 
+## 2.5.2
+
+### Patch Changes
+
+- [#88](https://github.com/crobinson42/hexok/pull/88) [`e568d54`](https://github.com/crobinson42/hexok/commit/e568d54f0b4281bac1ffa16c026d6fa1007e23ba) Thanks [@crobinson42](https://github.com/crobinson42)! - Add `prepareIntegrationEvent` and `createIntegrationDispatcher` for ordered delivery. Publish all versions in one entry and route each event type to one handler or an explicit ignore. Document the helpers in the agent reference.
+
+- [#88](https://github.com/crobinson42/hexok/pull/88) [`e568d54`](https://github.com/crobinson42/hexok/commit/e568d54f0b4281bac1ffa16c026d6fa1007e23ba) Thanks [@crobinson42](https://github.com/crobinson42)! - Add the ordered queue port and its Redis adapter to the catalog. Install `@hexok/ordered-queue` and `@hexok/ordered-queue-redis` together. A retry holds its place for that key and consumer group until the message succeeds or an operator resolves the block.
+
 ## 2.5.1
 
 ### Patch Changes

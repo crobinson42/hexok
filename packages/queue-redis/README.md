@@ -43,6 +43,12 @@ Delivery is at least once while the entry is in the stream. A message can reach 
 - When a group is deleted under a subscription, a read and `XAUTOCLAIM` recreate it. A failed recreate is logged, and the subscription's reads back off.
 - A pending entry deleted from the stream, by a cleanup or `XDEL`, is acked. Redis 7 drops it in `XAUTOCLAIM`. Redis 6.2 returns it as `nil` and keeps it pending, so the queue acks the consumer's pending entries that are gone from the stream.
 
+### Processing order
+
+Redis assigns new entries in stream order. Handlers can finish in a different order. With `concurrency: 1`, two workers in the same group can each run one handler.
+
+Even with one worker, if A returns `'retry'` or throws with the default `onError`, the worker can run B while A waits for redelivery. The attempts can be A, B, A. A `{ retryInMs }` result schedules a new entry and does not reserve the original's place. A delayed publish joins the stream only when promoted.
+
 ### Reads
 
 A queue reads every subscription over two connections, however many subscriptions it has.
@@ -70,14 +76,14 @@ While idle, a queue sends one `XREAD` every `blockMs`, one promote script every 
 
 ### Retry results
 
-A handler may return `{ retryInMs, payload? }`. One script acks the entry and adds its replacement to the delayed set, due `retryInMs` from now on the Redis clock. A retry is never lost or doubled.
+A handler may return `{ retryInMs, payload? }`. One script adds the replacement to the delayed set and acks the entry. The replacement is due `retryInMs` from now on the Redis clock.
 
 - The replacement goes only to the group that returned the result. It carries a `group` field, and every other group on the topic acks it without calling its handler or counting a delivery.
 - The replacement carries `payload`, or the entry's own payload when it is omitted. It keeps the entry's `sensitive` flag. It is a new entry, so its delivery count starts at 1, and `maxDeliveries` does not count across it.
 - When the entry is no longer pending, such as when another consumer acked it, the script adds nothing.
 - A `retryInMs` that is not a finite number, zero or more, or a `payload` that fails to encode, counts as a handler throw and follows `onError`.
 - Once `stop()` or `unsubscribe()` stops waiting, a handler that returns a retry result runs no script. Its entry stays pending for another consumer.
-- A failed script is logged. The entry stays pending and is delivered again after `visibilityMs`.
+- If Redis cannot store the replacement, the entry stays pending. If the ack fails, the script removes the replacement. The queue logs the failure.
 
 ### How long messages stay
 
@@ -240,7 +246,7 @@ The key patterns follow `keyPrefix` and `delayedPrefix`. Scripts run with this u
 | `publish()` | `+xadd`, and `+eval +time +zadd` with `delayMs` |
 | The cleanup script, in a process that publishes or subscribes | `+eval +time +hget +hset +exists +xinfo\|groups +xpending +xrange +xrevrange +xlen +xtrim +zremrangebyscore`, and `+xinfo\|consumers +xgroup\|delconsumer` in one that subscribes |
 | The promote script, while any subscription runs | `+eval +hget +xlen +time +zrangebyscore +xadd +zrem` |
-| The retry script, for a `{ retryInMs }` result | `+eval +xack +time +zadd` |
+| The retry script, for a `{ retryInMs }` result | `+eval +time +zadd +xack +zrem` |
 | `subscribe()`, reads, and acks | `+xgroup\|create +xrevrange +xreadgroup +xack +xpending +xclaim +xautoclaim` |
 | The doorbell | `+xread +xrevrange` |
 | Consumer removal script, in `stop()`, `unsubscribe()`, and `maintain()` | `+eval +exists +xinfo\|groups +xinfo\|consumers +xpending +xgroup\|delconsumer` |

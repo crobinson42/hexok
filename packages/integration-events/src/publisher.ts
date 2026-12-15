@@ -15,6 +15,80 @@ export interface PublishOptions {
   readonly subject?: string;
 }
 
+/** All versions of one event, ready to send as one queue entry. */
+export interface PreparedIntegrationEvent {
+  readonly topic: string;
+  readonly id: string;
+  readonly payload: readonly IntegrationEnvelope[];
+}
+
+// Contract topics are immutable. Index them once, including for callers that
+// prepare individual events without constructing a publisher.
+const indexes = new WeakMap<
+  ContractDefinition['topics'],
+  {
+    topicOf: Map<MessageConstructor, string>;
+    superseded: Set<MessageConstructor>;
+  }
+>();
+
+function index(topics: ContractDefinition['topics']) {
+  const cached = indexes.get(topics);
+  if (cached) return cached;
+  const topicOf = new Map<MessageConstructor, string>();
+  const superseded = new Set<MessageConstructor>();
+  for (const topic of Object.values(topics)) {
+    for (const message of topic.messages) {
+      topicOf.set(message, topic.name);
+      const to = message.downgrade?.to;
+      if (to !== undefined) superseded.add(to);
+    }
+  }
+  const result = { topicOf, superseded };
+  indexes.set(topics, result);
+  return result;
+}
+
+/** Validate and downgrade without publishing. Send `payload` intact for ordered delivery. */
+export function prepareIntegrationEvent<C extends ContractDefinition>(
+  contract: C,
+  event: ContractEvent<C>,
+  options: PublishOptions = {},
+): PreparedIntegrationEvent {
+  const { topicOf, superseded } = index(contract.topics);
+  const instance = event as { readonly payload: unknown };
+  const newest = instance.constructor as MessageConstructor;
+  const topic = topicOf.get(newest);
+  if (topic === undefined) {
+    throw new Error(
+      `integration-events: ${describe(event)} is not in contract "${contract.token}"`,
+    );
+  }
+  if (superseded.has(newest)) {
+    throw new Error(
+      `integration-events: ${describe(event)} has a newer version in topic "${topic}"`,
+    );
+  }
+
+  const versions = chain(newest, instance.payload);
+  const id = options.id ?? randomUUID();
+  const { subject } = options;
+  const attributes = {
+    specversion: '1.0' as const,
+    id,
+    source: contract.token,
+    type: newest.token,
+    time: (options.time ?? new Date()).toISOString(),
+    ...(subject !== undefined ? { subject } : {}),
+  };
+  const payload = versions.map(({ message, payload }) => ({
+    ...attributes,
+    version: message.version,
+    data: payload,
+  }));
+  return { topic, id, payload };
+}
+
 /**
  * Publishes a contract's messages to its topics through a `Queue`.
  *
@@ -24,21 +98,12 @@ export interface PublishOptions {
  * ```
  */
 export class IntegrationPublisher<C extends ContractDefinition> {
-  readonly #source: string;
+  readonly #contract: C;
   readonly #queue: Queue;
-  readonly #topicOf = new Map<MessageConstructor, string>();
-  readonly #superseded = new Set<MessageConstructor>();
 
   constructor(contract: C, deps: { readonly queue: Queue }) {
-    this.#source = contract.token;
+    this.#contract = contract;
     this.#queue = deps.queue;
-    for (const topic of Object.values(contract.topics)) {
-      for (const message of topic.messages) {
-        this.#topicOf.set(message, topic.name);
-        const to = message.downgrade?.to;
-        if (to !== undefined) this.#superseded.add(to);
-      }
-    }
   }
 
   /**
@@ -60,34 +125,12 @@ export class IntegrationPublisher<C extends ContractDefinition> {
     event: ContractEvent<C>,
     options: PublishOptions = {},
   ): Promise<string> {
-    const instance = event as { readonly payload: unknown };
-    const Newest = instance.constructor as MessageConstructor;
-    const topic = this.#topicOf.get(Newest);
-    if (topic === undefined) {
-      throw new Error(
-        `integration-events: ${describe(event)} is not in contract "${this.#source}"`,
-      );
-    }
-    if (this.#superseded.has(Newest)) {
-      throw new Error(
-        `integration-events: ${describe(event)} has a newer version in topic "${topic}"`,
-      );
-    }
-
-    const versions = chain(Newest, instance.payload);
-    const id = options.id ?? randomUUID();
-    const time = (options.time ?? new Date()).toISOString();
-    for (const { message, payload } of versions) {
-      const envelope: IntegrationEnvelope = {
-        specversion: '1.0',
-        id,
-        source: this.#source,
-        type: message.token,
-        version: message.version,
-        time,
-        ...(options.subject !== undefined ? { subject: options.subject } : {}),
-        data: payload,
-      };
+    const { topic, id, payload } = prepareIntegrationEvent(
+      this.#contract,
+      event,
+      options,
+    );
+    for (const envelope of payload) {
       await this.#queue.publish(topic, envelope);
     }
     return id;

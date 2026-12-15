@@ -1,6 +1,6 @@
 {
   "name": "@hexok/integration-events",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "description": "Versioned events that cross product and service boundaries, over the hexok queue port.",
   "type": "module",
   "license": "MIT",
@@ -46,7 +46,7 @@
     "hexok": "^2.2.5"
   },
   "devDependencies": {
-    "@hexok/ordered-queue-redis": "^0.0.0",
+    "@hexok/ordered-queue-redis": "^0.1.0",
     "@hexok/queue-redis": "^4.0.0",
     "zod": "^4.6.7"
   }

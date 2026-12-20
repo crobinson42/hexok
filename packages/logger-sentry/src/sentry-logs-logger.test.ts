@@ -94,24 +94,44 @@ describe('SentryLogsLogger', () => {
     expect(calls[0]?.[2]).toEqual({ big: '12345678901234567890' });
   });
 
-  it('sends anything else as JSON text, including an object with a value key', () => {
+  it('sends an object with a value key as JSON text', () => {
     const { client, calls } = recording();
 
     new SentryLogsLogger({ client }).info('x', {
       meta: { value: 5, unit: 'ms' },
-      nan: Number.NaN,
-      nothing: null,
       mixed: [1, { a: 2 }],
-      when: new Date(0),
     });
 
     expect(calls[0]?.[2]).toEqual({
       meta: '{"value":5,"unit":"ms"}',
-      nan: 'null',
-      nothing: 'null',
       mixed: '[1,{"a":2}]',
-      when: '"1970-01-01T00:00:00.000Z"',
     });
+  });
+
+  it('sends a Date as its ISO string, and an invalid one as text', () => {
+    const { client, calls } = recording();
+
+    new SentryLogsLogger({ client }).info('x', {
+      when: new Date(0),
+      bad: new Date(Number.NaN),
+    });
+
+    expect(calls[0]?.[2]).toEqual({
+      when: '1970-01-01T00:00:00.000Z',
+      bad: 'Invalid Date',
+    });
+  });
+
+  it('drops null, and sends a number that is not finite as its string', () => {
+    const { client, calls } = recording();
+
+    new SentryLogsLogger({ client }).info('x', {
+      nothing: null,
+      nan: Number.NaN,
+      up: Number.POSITIVE_INFINITY,
+    });
+
+    expect(calls[0]?.[2]).toEqual({ nan: 'NaN', up: 'Infinity' });
   });
 
   it('normalizes an Error nested in an object, and keeps its data out', () => {

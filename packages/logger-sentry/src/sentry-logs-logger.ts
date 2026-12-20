@@ -26,12 +26,19 @@ function isPrimitive(value: unknown): value is Primitive {
 
 /** `undefined` when the value has no attribute form. */
 function attribute(value: unknown): unknown {
+  if (value === undefined || value === null) return undefined;
   if (isPrimitive(value)) return value;
+  if (typeof value === 'number') return String(value);
   const error = normalizeError(value);
   if (error) return `${error.name}: ${error.message}`;
+  if (value instanceof Date) return dateText(value);
   if (Array.isArray(value) && value.every(isPrimitive)) return value;
   if (typeof value === 'bigint') return String(value);
   return json(value);
+}
+
+function dateText(date: Date): string | undefined {
+  return Number.isNaN(date.getTime()) ? String(date) : date.toISOString();
 }
 
 /** Sentry reads an object with a `value` key as a typed attribute, so an object goes as JSON text. */
@@ -49,9 +56,10 @@ function json(value: unknown): string | undefined {
  * instead, and the two can sit side by side. `debug` is never sent.
  *
  * An attribute is a string, a boolean, a finite number, or an array of those,
- * as they are. An `Error` is `name: message`, a `bigint` is its string, and
- * `undefined` is dropped. Anything else is JSON text, with every `Error` in it
- * normalized. Redaction is the application's. Wrap the logger in
+ * as they are. An `Error` is `name: message`, a `Date` is its ISO string, and a
+ * `bigint` or a number that is not finite is its string. `undefined` and `null`
+ * are dropped. Anything else is JSON text, with every `Error` in it
+ * normalized, or `[unserializable]` when JSON throws. Redaction is the application's. Wrap the logger in
  * `RedactingLogger`.
  */
 export class SentryLogsLogger extends Adapter(Logger) {

@@ -28,9 +28,10 @@ const logs = new SentryLogsLogger({ client: Sentry.logger, minLevel: 'info' });
 
 - A string, a boolean, and a finite number pass as they are.
 - An array of those passes as it is.
-- `undefined` is dropped.
+- `undefined` and `null` are dropped.
 - An `Error` is `name: message`.
-- A `bigint` is its string.
-- Anything else is JSON text, because Sentry reads an object with a `value` key as a typed attribute. An `Error` inside it is normalized with `normalizeFields`, so it holds no other own property. A value JSON cannot hold is `[unserializable]`.
+- A `Date` is its ISO string, or `Invalid Date` when it is not a date.
+- A `bigint` is its string, and so is a number that is not finite, such as `NaN`.
+- Anything else is JSON text, because Sentry reads an object with a `value` key as a typed attribute. An `Error` inside it is normalized with `normalizeFields`, so it holds no other own property. A value that JSON throws on, such as a nested `bigint`, is the text `[unserializable]`. A function or a symbol is dropped.
 
 `error(Error)` sends the message of the error and sets the `error.type` attribute to its name, after the fields. Wrap the logger in `RedactingLogger` from `@hexok/logger` to apply a policy before anything reaches Sentry. Sentry's own `beforeSendLog` hook can scrub text.

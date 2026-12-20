@@ -1,5 +1,6 @@
 import { Adapter } from 'hexok';
 import { describe, expect, it } from 'vitest';
+import { MemoryQueue } from './memory-queue.js';
 import {
   assertMaxDeliveries,
   deliveryAllowed,
@@ -12,11 +13,12 @@ import {
   retryExhausted,
 } from './queue.js';
 
-class MemoryQueue extends Adapter(Queue) {
+/** An adapter that cannot delay, as the port requires it to behave. `MemoryQueue` delays. */
+class NoDelayQueue extends Adapter(Queue) {
   readonly published: Array<{ topic: string; payload: unknown }> = [];
   readonly #handlers = new Map<string, QueueHandler<unknown>>();
 
-  /** Cannot delay, so it throws on `delayMs` and on a retry result, as the port requires. */
+  /** Throws on `delayMs` and on a retry result. */
   async publish(
     topic: string,
     payload: unknown,
@@ -91,7 +93,8 @@ describe('maxDeliveries', () => {
 
 describe('Queue', () => {
   it('runs a handler through the port', async () => {
-    const queue = new MemoryQueue();
+    const queue = new MemoryQueue({ deliver: 'onPublish' });
+    await queue.start();
     const seen: string[] = [];
     await queue.subscribe('jobs', {
       consumerGroup: 'billing',
@@ -101,14 +104,15 @@ describe('Queue', () => {
         return 'ack';
       },
     });
-    await queue.publish('jobs', { id: 'a' });
-    expect(seen).toEqual(['1']);
+    const id = await queue.publish('jobs', { id: 'a' });
+    await queue.stop();
+    expect(seen).toEqual([id]);
   });
 });
 
 describe('Queue options', () => {
   it('types a retry result by the payload, and an adapter that cannot delay throws', async () => {
-    const queue = new MemoryQueue();
+    const queue = new NoDelayQueue();
     await queue.subscribe<{ attempt: number }>('jobs', {
       consumerGroup: 'billing',
       maxDeliveries: 'unlimited',

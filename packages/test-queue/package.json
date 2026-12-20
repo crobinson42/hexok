@@ -1,0 +1,30 @@
+{
+  "name": "@hexok/test-queue",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test utilities for hexok queue adapters: a contract suite every Queue adapter runs.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit -p tsconfig.check.json",
+    "lint": "biome check .",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@hexok/queue": "^2.0.0"
+  },
+  "peerDependencies": {
+    "vitest": "^5"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

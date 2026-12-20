@@ -1,4 +1,12 @@
 export {
+  MemoryQueue,
+  type MemoryQueueGaveUp,
+  type MemoryQueueHandoff,
+  type MemoryQueueOptions,
+  type MemoryQueueOutcome,
+  type MemoryQueuePublished,
+} from './memory-queue.js';
+export {
   assertMaxDeliveries,
   deliveryAllowed,
   dispositionOf,

@@ -1,14 +1,7 @@
 import { MemoryLogger } from '@hexok/logger';
 import { MemoryQuarantine } from '@hexok/quarantine';
-import type {
-  QueueHandler,
-  QueueMaxDeliveries,
-  QueueMessage,
-  QueuePublishOptions,
-  QueueSubscribeOptions,
-} from '@hexok/queue';
-import { Queue } from '@hexok/queue';
-import { Adapter, CodedError, EventHandler } from 'hexok';
+import { MemoryQueue, type QueueMaxDeliveries } from '@hexok/queue';
+import { CodedError, EventHandler } from 'hexok';
 import { describe, expect, it } from 'vitest';
 import { PostPublishedEvent } from '#data/events/post-published.js';
 import { subscribeHandler } from './subscribe-handler.js';
@@ -48,41 +41,6 @@ class GroupedHandler extends EventHandler(
   handle(_event: PostPublishedEvent): void {}
 }
 
-class MemoryQueue extends Adapter(Queue) {
-  readonly subscriptions: Array<{
-    topic: string;
-    consumerGroup: string;
-    maxDeliveries: QueueSubscribeOptions<unknown>['maxDeliveries'];
-    handler: QueueHandler<unknown>;
-  }> = [];
-
-  /** Cannot delay, so it throws on `delayMs`, as the port requires. */
-  async publish(
-    _topic: string,
-    _payload: unknown,
-    options: QueuePublishOptions = {},
-  ): Promise<string> {
-    if (options.delayMs) throw new Error('memory queue: cannot delay');
-    return '1';
-  }
-
-  async subscribe<T>(
-    topic: string,
-    options: QueueSubscribeOptions<T>,
-  ): Promise<void> {
-    this.subscriptions.push({
-      topic,
-      consumerGroup: options.consumerGroup,
-      maxDeliveries: options.maxDeliveries,
-      handler: options.handler as QueueHandler<unknown>,
-    });
-  }
-
-  async unsubscribe(): Promise<void> {
-    this.subscriptions.length = 0;
-  }
-}
-
 function deps(maxDeliveries: QueueMaxDeliveries = 20) {
   return {
     maxDeliveries,
@@ -94,23 +52,23 @@ function deps(maxDeliveries: QueueMaxDeliveries = 20) {
 describe('subscribeHandler', () => {
   it('subscribes the event token and defaults the group to the handler token', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const handler = new CountingHandler();
     const subscription = await subscribeHandler(queue, handler, deps());
     expect(subscription).toEqual({
       topic: 'posts.published',
       group: 'count.published',
     });
-    expect(queue.subscriptions).toEqual([
-      expect.objectContaining({
-        topic: 'posts.published',
-        consumerGroup: 'count.published',
-        maxDeliveries: 20,
-      }),
+    await queue.publish('posts.published', payload);
+    await queue.drain();
+    expect(queue.handoffs).toMatchObject([
+      { topic: 'posts.published', group: 'count.published', outcome: 'ack' },
     ]);
   });
 
   it('uses a static group when the handler class sets one', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const subscription = await subscribeHandler(
       queue,
       new GroupedHandler(),
@@ -118,32 +76,51 @@ describe('subscribeHandler', () => {
     );
     expect(subscription.group).toBe('shared');
   });
+
+  it('gives the queue the maxDeliveries it was given', async () => {
+    const queue = new MemoryQueue({ visibilityMs: 100 });
+    await queue.start();
+    await subscribeHandler(queue, new ThrowingHandler(), deps(2));
+    await queue.publish('posts.published', payload);
+    await queue.advance(1000);
+    expect(queue.handoffs.map((handoff) => handoff.outcome)).toEqual([
+      'retry',
+      'exhausted',
+    ]);
+    expect(queue.gaveUp).toMatchObject([
+      { reason: 'deliveries-exhausted', deliveries: 2 },
+    ]);
+  });
 });
 
 describe('deliver', () => {
   it('acks a valid payload and calls handle', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const handler = new CountingHandler();
     const options = deps();
     await subscribeHandler(queue, handler, options);
-    await expect(deliver(queue, payload)).resolves.toBe('ack');
+    expect(await deliver(queue, payload)).toMatchObject({ outcome: 'ack' });
     expect(handler.calls).toBe(1);
     await expect(options.quarantine.list()).resolves.toEqual([]);
   });
 
   it('parks a payload the event schema rejects and drops it', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const handler = new CountingHandler();
     const options = deps();
     await subscribeHandler(queue, handler, options);
-    await expect(deliver(queue, { postId: 1 })).resolves.toBe('drop');
+    expect(await deliver(queue, { postId: 1 })).toMatchObject({
+      outcome: 'drop',
+    });
     expect(handler.calls).toBe(0);
     const parked = await options.quarantine.list();
     expect(parked).toEqual([
       expect.objectContaining({
         source: 'domain-events',
         operation: 'deliver',
-        subject: 'posts.published:1',
+        subject: 'posts.published:0-0',
         payload: { postId: 1 },
         error: expect.objectContaining({ code: 'VALIDATION' }),
         attempts: 1,
@@ -157,7 +134,7 @@ describe('deliver', () => {
         fields: {
           topic: 'posts.published',
           group: 'count.published',
-          id: '1',
+          id: '0-0',
         },
       }),
     ]);
@@ -173,9 +150,10 @@ describe('deliver', () => {
       handle(): void {}
     }
     const queue = new MemoryQueue();
+    await queue.start();
     const options = deps();
     await subscribeHandler(queue, new StrictHandler(), options);
-    await expect(deliver(queue, payload)).resolves.toBe('drop');
+    expect(await deliver(queue, payload)).toMatchObject({ outcome: 'drop' });
     expect(await options.quarantine.list()).toEqual([
       expect.objectContaining({
         error: { name: 'CodedError', message: 'no way', code: 'UNSUPPORTED' },
@@ -185,6 +163,7 @@ describe('deliver', () => {
 
   it('throws when the park fails, so the queue delivers the payload again', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const options = deps();
     const failing = {
       park: async () => {
@@ -195,28 +174,30 @@ describe('deliver', () => {
       ...options,
       quarantine: failing,
     });
-    await expect(deliver(queue, { postId: 1 })).rejects.toThrow(
-      'quarantine is down',
-    );
+    expect(await deliver(queue, { postId: 1 })).toMatchObject({
+      outcome: 'retry',
+      error: new Error('quarantine is down'),
+    });
   });
 
   it('lets a handler throw so the queue can retry', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const options = deps();
     await subscribeHandler(queue, new ThrowingHandler(), options);
-    await expect(deliver(queue, payload)).rejects.toThrow('handler failed');
+    expect(await deliver(queue, payload)).toMatchObject({
+      outcome: 'retry',
+      error: new Error('handler failed'),
+    });
     await expect(options.quarantine.list()).resolves.toEqual([]);
   });
 });
 
-function deliver(queue: MemoryQueue, payload: unknown) {
-  const subscription = queue.subscriptions[0];
-  if (subscription === undefined) throw new Error('expected a subscription');
-  const message: QueueMessage<unknown> = {
-    id: '1',
-    topic: subscription.topic,
-    payload,
-    deliveries: 1,
-  };
-  return subscription.handler(message);
+/** Publishes to the topic of the handler subscribed first, delivers it, and returns what the handler did. */
+async function deliver(queue: MemoryQueue, payload: unknown) {
+  await queue.publish('posts.published', payload);
+  await queue.drain();
+  const handoff = queue.handoffs.at(-1);
+  if (handoff === undefined) throw new Error('expected a handler call');
+  return handoff;
 }

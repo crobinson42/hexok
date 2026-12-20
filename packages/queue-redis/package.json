@@ -47,6 +47,7 @@
     "ioredis": "^6"
   },
   "devDependencies": {
+    "@hexok/test-queue": "0.0.0",
     "@hexok/test-redis": "0.0.0"
   }
 }

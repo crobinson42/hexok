@@ -141,6 +141,9 @@ function compareIds(a: string, b: string): number {
  * Payloads go through JSON, so a handler reads what Redis would give it. Time is a clock the test moves with `advance()`.
  *
  * It never waits on a timer. `drain()` delivers every entry that is ready now, and a `'retry'` is ready again `visibilityMs` later.
+ * Within one round, each subscribed group's ready entries go to their handlers at the same time, and up to `concurrency` of one subscription's do,
+ * as on Redis. Groups are not run one after another, so a race between two groups shows up in a test.
+ * A test that expects a retried entry to settle calls `advance(ms)` past the retry delay. `drain()` does not move the clock.
  * A handler that returns `{ retryInMs: 0 }` every time makes an entry that is ready at once, again and again, so `drain()` and `advance()`
  * stop after 10,000 rounds and reject. It does not model a crash, a second consumer in one group, or `keepUnfinishedFor`.
  *

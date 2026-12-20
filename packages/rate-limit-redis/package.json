@@ -1,6 +1,6 @@
 {
   "name": "@hexok/rate-limit-redis",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Redis token bucket adapter for the hexok RateLimiter port.",
   "type": "module",
   "license": "MIT",
@@ -42,7 +42,7 @@
   },
   "dependencies": {
     "@hexok/ioredis-lifecycle": "^1.5.0",
-    "@hexok/rate-limit": "^0.0.0",
+    "@hexok/rate-limit": "^0.1.0",
     "hexok": "^2.5.2",
     "ioredis": "^6"
   },

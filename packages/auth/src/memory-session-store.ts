@@ -26,9 +26,11 @@ type Entry = {
  * A record vanishes at the earlier of its idle and absolute ends, the way a
  * Redis key with a TTL does, so `resolve` reports both as `ended`.
  *
- * Like the Redis store, it keeps an identity as JSON. `open` checks the JSON
- * form of the identity, against `identity` when you pass a schema, and it
- * throws what `RedisSessionStore` throws: `VALIDATION` with the issues. An
+ * Like the Redis store, it keeps an identity as JSON. When you pass an
+ * `identity` schema, `open` checks the identity you pass and then its JSON
+ * form, which are the two checks `RedisSessionStore` makes at `open` and at
+ * read. A refusal throws what `RedisSessionStore` throws: `VALIDATION` with
+ * the issues. An
  * identity that does not survive JSON fails there, in a test, and not in
  * production. A `Date` becomes a string, a `bigint` throws, and a `Map` becomes
  * `{}`. Each `resolve` returns a new object, so a caller cannot change the
@@ -71,18 +73,14 @@ export class MemorySessionStore<I> extends Adapter(SessionStore)<I> {
   }
 
   override async open(identity: I): Promise<OpenedSession> {
+    // The two checks Redis makes: the live object at `open`, and its JSON form at every read. This store makes both at `open`.
+    if (this.#identity !== undefined) this.#check(this.#identity, identity);
     const json: string | undefined = JSON.stringify(identity);
     if (json === undefined) {
       throw new TypeError('auth-session: the identity has no JSON form');
     }
     if (this.#identity !== undefined) {
-      const checked = validate(this.#identity, JSON.parse(json));
-      if (!checked.ok) {
-        throw validationError(
-          'auth-session: the identity does not match its schema',
-          checked.issues,
-        );
-      }
+      this.#check(this.#identity, JSON.parse(json));
     }
     const id = randomBytes(32).toString('base64url');
     const now = this.#now();
@@ -114,6 +112,16 @@ export class MemorySessionStore<I> extends Adapter(SessionStore)<I> {
 
   override async close(id: string): Promise<void> {
     this.#sessions.delete(id);
+  }
+
+  #check(schema: StandardSchemaV1<unknown, I>, value: unknown): void {
+    const checked = validate(schema, value);
+    if (!checked.ok) {
+      throw validationError(
+        'auth-session: the identity does not match its schema',
+        checked.issues,
+      );
+    }
   }
 
   /** A new object on every call, so a caller never holds the stored one. */

@@ -211,6 +211,24 @@ describe('MemorySessionStore identity', () => {
     });
   });
 
+  it('refuses an identity the live check refuses, even when its JSON form would pass', async () => {
+    // A schema that turns a string into a Date. Redis refuses the live Date at open.
+    const parsedDate = schemaOf<{ at: Date }>((value) => {
+      const at = (value as { at?: unknown }).at;
+      return typeof at === 'string'
+        ? { value: { at: new Date(at) } }
+        : { issues: ['at is a string'] };
+    });
+    const store = new MemorySessionStore({
+      ...lifetimes,
+      identity: parsedDate,
+    });
+    await expect(store.open({ at: new Date(0) })).rejects.toMatchObject({
+      code: 'VALIDATION',
+      message: 'auth-session: the identity does not match its schema',
+    });
+  });
+
   it('returns the output of the schema, transforms included', async () => {
     const lower = schemaOf<Actor>((value) => {
       const actor = value as Actor;
@@ -227,7 +245,8 @@ describe('MemorySessionStore identity', () => {
     let calls = 0;
     const flaky = schemaOf<Actor>((value) => {
       calls += 1;
-      return calls === 1 ? { value: value as Actor } : { issues: ['gone bad'] };
+      // The two checks at open pass. Every read after that fails.
+      return calls <= 2 ? { value: value as Actor } : { issues: ['gone bad'] };
     });
     const store = new MemorySessionStore({ ...lifetimes, identity: flaky });
     const { id } = await store.open(ada);

@@ -2511,3 +2511,273 @@ describe.each(recoveryTargets)('RedisQueue delay ACL on %s', (name, url) => {
     },
   );
 });
+
+describe.each(recoveryTargets)('RedisQueue retries on %s', (_name, url) => {
+  const open: Redis[] = [];
+  const queues: RedisQueue[] = [];
+  const keys: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(queues.splice(0).map((queue) => queue.stop()));
+    const admin = new Redis(url ?? '');
+    if (keys.length > 0) await admin.del(...keys.splice(0));
+    await admin.quit();
+    await Promise.all(open.splice(0).map((client) => client.quit()));
+  });
+
+  function setup(config: { visibilityMs?: number } = {}) {
+    const keyPrefix = newPrefix();
+    const delayedPrefix = newDelayedPrefix();
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: url ?? '',
+      keyPrefix,
+      delayedPrefix,
+      promoteMs: 30,
+      blockMs: 100,
+      ...config,
+    });
+    queues.push(queue);
+    const stream = `${keyPrefix}jobs`;
+    const delayed = `${delayedPrefix}jobs`;
+    keys.push(stream, delayed);
+    const redis = new Redis(url ?? '');
+    open.push(redis);
+    return { queue, redis, stream, delayed };
+  }
+
+  it.skipIf(!url)(
+    'counts retries across replacements, keeps the sensitive flag and group, and adds no field at 0',
+    async () => {
+      const { queue, redis, stream } = setup();
+      await queue.start();
+      const seen: Array<{ retries: number | undefined; deliveries: number }> =
+        [];
+      await queue.subscribe<{ n: number }>('jobs', {
+        consumerGroup: 'workers',
+        maxDeliveries: 2,
+        handler: async (message) => {
+          seen.push({
+            retries: message.retries,
+            deliveries: message.deliveries,
+          });
+          if ((message.retries ?? 0) >= 3) return 'ack';
+          return { retryInMs: 20 };
+        },
+      });
+      await queue.publish('jobs', { n: 1 }, { sensitive: true });
+      await waitFor(() => seen.length === 4);
+
+      expect(seen).toEqual([
+        { retries: 0, deliveries: 1 },
+        { retries: 1, deliveries: 1 },
+        { retries: 2, deliveries: 1 },
+        { retries: 3, deliveries: 1 },
+      ]);
+      const rows = await redis.xrange(stream, '-', '+');
+      expect(rows.map(([, fields]) => fields)).toEqual([
+        ['payload', '{"n":1}', 'sensitive', '1'],
+        [
+          'payload',
+          '{"n":1}',
+          'sensitive',
+          '1',
+          'group',
+          'workers',
+          'retries',
+          '1',
+        ],
+        [
+          'payload',
+          '{"n":1}',
+          'sensitive',
+          '1',
+          'group',
+          'workers',
+          'retries',
+          '2',
+        ],
+        [
+          'payload',
+          '{"n":1}',
+          'sensitive',
+          '1',
+          'group',
+          'workers',
+          'retries',
+          '3',
+        ],
+      ]);
+    },
+  );
+
+  it.skipIf(!url)(
+    'reads an entry with no retries field, or an invalid one, as 0',
+    async () => {
+      const { queue, redis, stream } = setup();
+      await redis.xgroup('CREATE', stream, 'workers', '0', 'MKSTREAM');
+      await redis.xadd(stream, '*', 'payload', '1');
+      await redis.xadd(stream, '*', 'payload', '2', 'retries', 'x');
+      await redis.xadd(stream, '*', 'payload', '3', 'retries', '-4');
+      await redis.xadd(stream, '*', 'payload', '4', 'retries', '7');
+      await queue.start();
+      const seen: Array<[unknown, number | undefined]> = [];
+      await subscribe(queue, 'jobs', {
+        consumerGroup: 'workers',
+        handler: async (message) => {
+          seen.push([message.payload, message.retries]);
+        },
+      });
+      await waitFor(() => seen.length === 4);
+
+      expect(seen).toEqual([
+        [1, 0],
+        [2, 0],
+        [3, 0],
+        [4, 7],
+      ]);
+    },
+  );
+
+  it.skipIf(!url)(
+    'the promote script writes a retries field only for a count above 0, and reads an entry written by 4.0',
+    async () => {
+      const { redis, stream, delayed } = setup();
+      const members = [
+        // Written by 4.0, and by a 4.1 delayed publish: no suffix.
+        '00000000-0000-4000-8000-000000000001:0:0::"legacy"',
+        '00000000-0000-4000-8000-000000000002.5:1:7:billing:"five"',
+        '00000000-0000-4000-8000-000000000003.0:0:0::"zero"',
+        '00000000-0000-4000-8000-000000000004.x:0:0::"bad"',
+        '00000000-0000-4000-8000-000000000005.12:0:0::"twelve"',
+      ];
+      await redis.zadd(delayed, ...members.flatMap((member) => [0, member]));
+      const moved = await promoteDue(
+        redis,
+        'hexok:queue-retention',
+        [{ topic: 'jobs', delayed, stream }],
+        100,
+      );
+      expect(moved).toEqual([5]);
+
+      const rows = await redis.xrange(stream, '-', '+');
+      expect(rows.map(([, fields]) => fields)).toEqual([
+        ['payload', '"legacy"'],
+        [
+          'payload',
+          '"five"',
+          'sensitive',
+          '1',
+          'group',
+          'billing',
+          'retries',
+          '5',
+        ],
+        ['payload', '"zero"'],
+        ['payload', '"bad"'],
+        ['payload', '"twelve"', 'retries', '12'],
+      ]);
+    },
+  );
+
+  it.skipIf(!url)(
+    'redelivery after a retry or a crash keeps the retries of the entry',
+    async () => {
+      const { queue, redis, stream } = setup({ visibilityMs: 200 });
+      await redis.xgroup('CREATE', stream, 'workers', '0', 'MKSTREAM');
+      const id = await redis.xadd(
+        stream,
+        '*',
+        'payload',
+        '{"n":1}',
+        'retries',
+        '2',
+      );
+      // A consumer that died holding the entry, so XAUTOCLAIM delivers it a second time.
+      await redis.xreadgroup(
+        'GROUP',
+        'workers',
+        'hexok:dead:1',
+        'COUNT',
+        10,
+        'STREAMS',
+        stream,
+        '>',
+      );
+      await queue.start();
+      const seen: Array<{ retries: number | undefined; deliveries: number }> =
+        [];
+      await queue.subscribe('jobs', {
+        consumerGroup: 'workers',
+        maxDeliveries: 5,
+        handler: async (message) => {
+          seen.push({
+            retries: message.retries,
+            deliveries: message.deliveries,
+          });
+          return seen.length < 2 ? 'retry' : 'ack';
+        },
+      });
+      await waitFor(() => seen.length === 2);
+
+      expect(id).toBeTypeOf('string');
+      expect(seen).toEqual([
+        { retries: 2, deliveries: 2 },
+        { retries: 2, deliveries: 3 },
+      ]);
+    },
+  );
+
+  it.skipIf(!url)(
+    'a custom decode that throws is retried, and parked at the ceiling',
+    async () => {
+      const keyPrefix = newPrefix();
+      const parked: ParkInput[] = [];
+      const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
+        redis: url ?? '',
+        keyPrefix,
+        delayedPrefix: newDelayedPrefix(),
+        visibilityMs: 150,
+        blockMs: 100,
+        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        decode: (raw) => {
+          if (raw === 'bad') throw new Error('bad decode');
+          return JSON.parse(raw);
+        },
+        quarantine: {
+          async park(input: ParkInput) {
+            parked.push(input);
+            return { id: 'q1' };
+          },
+        },
+      });
+      queues.push(queue);
+      const stream = `${keyPrefix}jobs`;
+      keys.push(stream);
+      const redis = new Redis(url ?? '');
+      open.push(redis);
+      await queue.start();
+      const handled: unknown[] = [];
+      await queue.subscribe('jobs', {
+        consumerGroup: 'workers',
+        maxDeliveries: 3,
+        handler: async (message) => {
+          handled.push(message.payload);
+        },
+      });
+      await redis.xadd(stream, '*', 'payload', 'bad');
+      await redis.xadd(stream, '*', 'payload', '{"ok":true}');
+      await waitFor(() => parked.length === 1);
+
+      expect(handled).toEqual([{ ok: true }]);
+      expect(parked[0]).toMatchObject({
+        attempts: 3,
+        payload: { reason: 'decode-failed', raw: 'bad' },
+        error: { message: 'queue: deliveries exhausted' },
+      });
+      const summary = (await redis.xpending(stream, 'workers')) as [number];
+      expect(summary[0]).toBe(0);
+    },
+  );
+});

@@ -93,6 +93,11 @@ export interface RedisQueueConfig {
   /** Rejects `start()` with `StartTimeout` when Redis is not ready in time. Unset, `start()` waits for Redis. */
   readonly startTimeoutMs?: number;
   readonly encode?: (payload: unknown) => string;
+  /**
+   * Passing `decode`, even `JSON.parse`, opts into retry semantics for a decode failure: it counts as a handler throw.
+   * It follows `onError` and `maxDeliveries`, and at the ceiling it parks `{ reason: 'decode-failed' }` with `quarantine`.
+   * The default decode parks and acknowledges at once, because an entry that is not JSON cannot become JSON.
+   */
   readonly decode?: (raw: string) => unknown;
   readonly logger?: LogSink;
   readonly quarantine?: ParkSink;
@@ -289,6 +294,14 @@ function fieldOf(fields: string[], name: string): string | undefined {
   return undefined;
 }
 
+/** The entry's `retries` field. A missing, negative, fractional, or unsafe value reads as 0. */
+function retriesOf(fields: string[]): number {
+  const text = fieldOf(fields, 'retries');
+  if (text === undefined || !/^\d+$/.test(text)) return 0;
+  const count = Number(text);
+  return Number.isSafeInteger(count) ? count : 0;
+}
+
 /**
  * The doorbell's own deadline, in place of the caller's timeouts, which do not allow for `BLOCK`.
  * `socketTimeout` is the one that recovers: it closes a socket that stopped answering, and ioredis reconnects and sends the read again.
@@ -370,6 +383,8 @@ export class RedisQueue extends Adapter(Queue) {
   readonly #retention: string;
   readonly #encode: (payload: unknown) => string;
   readonly #decode: (raw: string) => unknown;
+  /** `decode` was passed. A decode failure then counts as a handler throw. */
+  readonly #customDecode: boolean;
   readonly #logger: LogSink;
   readonly #quarantine: ParkSink | undefined;
   readonly #lifecycle: RedisLifecycle<Clients>;
@@ -413,6 +428,7 @@ export class RedisQueue extends Adapter(Queue) {
     this.#maxLen = config.maxLen;
     this.#encode = config.encode ?? encodeJson;
     this.#decode = config.decode ?? decodeJson;
+    this.#customDecode = config.decode !== undefined;
     this.#logger = config.logger ?? consoleSink;
     this.#quarantine = config.quarantine;
     this.#lifecycle = new RedisLifecycle({
@@ -1133,22 +1149,13 @@ export class RedisQueue extends Adapter(Queue) {
       await this.#settle(sub, id, 'drop');
       return;
     }
-    let payload: unknown;
-    try {
-      payload = this.#decode(raw);
-    } catch (error) {
-      // A decode error can quote the raw payload. A sensitive entry gets a generic one.
-      const sensitive = fieldOf(fields, 'sensitive') === '1';
-      const generic = new Error('queue: decode failed');
-      this.#logger.error(
-        !sensitive && error instanceof Error ? error : generic,
-        { adapter: ADAPTER, topic: sub.topic, group: sub.group, id },
-      );
+    const decoded = this.#tryDecode(raw);
+    if (!decoded.ok && !this.#customDecode) {
+      // The default decode cannot succeed on a later delivery. It parks and acknowledges at once.
+      this.#logDecodeFailure(sub, id, fields, decoded.error);
       await this.#parkDeliver(sub, id, {
-        payload: sensitive
-          ? { reason: 'decode-failed', sensitive: true }
-          : { reason: 'decode-failed', raw },
-        error: parkedError(sensitive ? generic : error),
+        payload: this.#decodeParked(fields, raw),
+        error: parkedError(this.#decodeError(fields, decoded.error)),
       });
       await this.#settle(sub, id, 'drop');
       return;
@@ -1164,9 +1171,28 @@ export class RedisQueue extends Adapter(Queue) {
       return;
     }
     if (!deliveryAllowed(deliveries, sub.maxDeliveries)) {
-      await this.#giveUp(sub, id, deliveries, fields, payload);
+      if (decoded.ok) {
+        await this.#giveUp(sub, id, deliveries, fields, {
+          reason: 'deliveries-exhausted',
+          payload: decoded.value,
+        });
+      } else {
+        await this.#giveUp(
+          sub,
+          id,
+          deliveries,
+          fields,
+          { reason: 'decode-failed', raw },
+          this.#decodeError(fields, decoded.error),
+        );
+      }
       return;
     }
+    if (!decoded.ok) {
+      await this.#decodeFailed(sub, id, deliveries, fields, raw, decoded.error);
+      return;
+    }
+    const payload = decoded.value;
     let thrown = false;
     let thrownError: unknown;
     let returned: QueueDisposition | QueueRetryIn<unknown> | void;
@@ -1174,7 +1200,13 @@ export class RedisQueue extends Adapter(Queue) {
       call.active = true;
       try {
         returned = await this.#handling.run(call, () =>
-          sub.handler({ id, topic: sub.topic, payload, deliveries }),
+          sub.handler({
+            id,
+            topic: sub.topic,
+            payload,
+            deliveries,
+            retries: retriesOf(fields),
+          }),
         );
       } finally {
         call.active = false;
@@ -1199,14 +1231,21 @@ export class RedisQueue extends Adapter(Queue) {
       disposition === 'retry' &&
       retryExhausted(deliveries, sub.maxDeliveries)
     ) {
-      await this.#giveUp(sub, id, deliveries, fields, payload, thrownError);
+      await this.#giveUp(
+        sub,
+        id,
+        deliveries,
+        fields,
+        { reason: 'deliveries-exhausted', payload },
+        thrownError,
+      );
       return;
     }
     await this.#settle(sub, id, disposition);
   }
 
   /**
-   * The delayed-set member that replaces an entry. It keeps the entry's `sensitive` flag, and its payload when the result has none.
+   * The delayed-set member that replaces an entry. It keeps the entry's `sensitive` flag, and its payload when the result has none, and counts one more retry.
    * It names the subscription's group, so the other groups on the topic do not handle it again.
    */
   #replacement(
@@ -1221,7 +1260,12 @@ export class RedisQueue extends Adapter(Queue) {
     const sensitive = fieldOf(fields, 'sensitive') === '1';
     return {
       delayMs: Math.ceil(result.retryInMs),
-      member: delayedMember(encoded, sensitive, sub.group).member,
+      member: delayedMember(
+        encoded,
+        sensitive,
+        sub.group,
+        retriesOf(fields) + 1,
+      ).member,
     };
   }
 
@@ -1259,13 +1303,83 @@ export class RedisQueue extends Adapter(Queue) {
     sub.inflight.delete(id);
   }
 
+  /**
+   * A custom decode that threw. It counts as a handler throw: `onError` picks the disposition, and a retry at the ceiling gives up.
+   * The handler is not called.
+   */
+  async #decodeFailed(
+    sub: Subscription,
+    id: string,
+    deliveries: number,
+    fields: string[],
+    raw: string,
+    error: unknown,
+  ): Promise<void> {
+    this.#logDecodeFailure(sub, id, fields, error);
+    if (
+      sub.onError === 'retry' &&
+      retryExhausted(deliveries, sub.maxDeliveries)
+    ) {
+      await this.#giveUp(
+        sub,
+        id,
+        deliveries,
+        fields,
+        { reason: 'decode-failed', raw },
+        this.#decodeError(fields, error),
+      );
+      return;
+    }
+    await this.#settle(sub, id, sub.onError);
+  }
+
+  #tryDecode(
+    raw: string,
+  ): { ok: true; value: unknown } | { ok: false; error: unknown } {
+    try {
+      return { ok: true, value: this.#decode(raw) };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  }
+
+  /** A decode error can quote the raw payload. A sensitive entry gets a generic one. */
+  #decodeError(fields: string[], error: unknown): Error {
+    if (fieldOf(fields, 'sensitive') === '1' || !(error instanceof Error)) {
+      return new Error('queue: decode failed');
+    }
+    return error;
+  }
+
+  #logDecodeFailure(
+    sub: Subscription,
+    id: string,
+    fields: string[],
+    error: unknown,
+  ): void {
+    this.#logger.error(this.#decodeError(fields, error), {
+      adapter: ADAPTER,
+      topic: sub.topic,
+      group: sub.group,
+      id,
+    });
+  }
+
+  #decodeParked(fields: string[], raw: string): unknown {
+    return fieldOf(fields, 'sensitive') === '1'
+      ? { reason: 'decode-failed', sensitive: true }
+      : { reason: 'decode-failed', raw };
+  }
+
   /** Logs, parks when a sink is set, then acknowledges. A failed park still acknowledges. */
   async #giveUp(
     sub: Subscription,
     id: string,
     deliveries: number,
     fields: string[],
-    payload: unknown,
+    entry:
+      | { reason: 'deliveries-exhausted'; payload: unknown }
+      | { reason: 'decode-failed'; raw: string },
     thrown?: unknown,
   ): Promise<void> {
     this.#logger.error(new Error('queue: deliveries exhausted'), {
@@ -1277,9 +1391,7 @@ export class RedisQueue extends Adapter(Queue) {
     });
     const sensitive = fieldOf(fields, 'sensitive') === '1';
     await this.#parkDeliver(sub, id, {
-      payload: sensitive
-        ? { reason: 'deliveries-exhausted', sensitive: true }
-        : { reason: 'deliveries-exhausted', payload },
+      payload: sensitive ? { reason: entry.reason, sensitive: true } : entry,
       error: exhaustedError(thrown),
       attempts: deliveries,
     });

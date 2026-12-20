@@ -178,19 +178,21 @@ local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 
 /**
  * A delayed-set member: `<id>:<sensitive flag>:<group byte length>:<group>:<encoded payload>`.
- * The random id keeps two identical payloads from merging into one member.
+ * The id is a random UUID, so two identical payloads do not merge into one member. A replacement with `retries` above 0 writes it as `<uuid>.<retries>`.
  * A retry names the group that returned it, so only that group handles the replacement. A delayed publish names no group.
  */
 export function delayedMember(
   encoded: string,
   sensitive: boolean,
   group = '',
+  retries = 0,
 ): { readonly id: string; readonly member: string } {
   const id = randomUUID();
   const flag = sensitive ? '1' : '0';
+  const segment = retries > 0 ? `${id}.${retries}` : id;
   return {
     id,
-    member: `${id}:${flag}:${Buffer.byteLength(group)}:${group}:${encoded}`,
+    member: `${segment}:${flag}:${Buffer.byteLength(group)}:${group}:${encoded}`,
   };
 }
 

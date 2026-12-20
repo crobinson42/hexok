@@ -786,9 +786,6 @@ describe('RedisQueue commands', () => {
       visibilityMs: 30_000,
       blockMs: 1000,
       quarantine,
-      decode: () => {
-        throw new Error('bad decode');
-      },
     });
     await queue.start();
     await subscribe(queue, 'jobs', {
@@ -1072,6 +1069,275 @@ describe('RedisQueue commands', () => {
     expect(textOf(parked[0]?.error)).not.toContain('SECRET-4821');
     expect(textOf(logs.calls)).not.toContain('SECRET-4821');
     await queue.stop();
+  });
+
+  describe('a custom decode', () => {
+    const failing = (): never => {
+      throw new Error('bad decode');
+    };
+
+    /** A queue with a custom decode that throws, a sink that records parks, and a handler that counts its calls. */
+    async function decoding(
+      options: {
+        maxDeliveries?: QueueMaxDeliveries;
+        onError?: 'ack' | 'retry' | 'drop';
+        count?: number;
+        decode?: (raw: string) => unknown;
+      } = {},
+    ) {
+      vi.useFakeTimers();
+      const parked: ParkInput[] = [];
+      const logs = recordingLogger();
+      const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
+        redis: 'redis://127.0.0.1:6379',
+        logger: logs.sink,
+        decode: options.decode ?? failing,
+        quarantine: {
+          async park(input: ParkInput) {
+            parked.push(input);
+            return { id: 'q1' };
+          },
+        },
+      });
+      const base = FakeRedis.instances.length;
+      await queue.start();
+      const commands = FakeRedis.instances[base];
+      if (!commands) throw new Error('missing commands client');
+      if (options.count !== undefined) {
+        commands.pendingById.set('6-1', [
+          ['6-1', 'consumer', 0, options.count],
+        ]);
+      }
+      const calls: unknown[] = [];
+      await subscribe(queue, 'jobs', {
+        consumerGroup: 'billing',
+        maxDeliveries: options.maxDeliveries ?? 3,
+        ...(options.onError === undefined ? {} : { onError: options.onError }),
+        handler: async (message) => {
+          calls.push(message.payload);
+          return 'ack';
+        },
+      });
+      return {
+        queue,
+        commands,
+        parked,
+        logs,
+        calls,
+        doorbell: FakeRedis.instances[base + 1],
+      };
+    }
+
+    const entry = (...extra: string[]): Array<[string, unknown[]]> => [
+      [
+        'hexok:queue:jobs',
+        [['6-1', ['payload', 'code=SECRET-4821', ...extra]]],
+      ],
+    ];
+
+    it('retries a decode failure like a handler throw, without calling the handler or parking', async () => {
+      const { queue, commands, parked, logs, calls, doorbell } =
+        await decoding();
+      deliver(doorbell, entry());
+      await vi.waitFor(() => {
+        expect(logs.calls).toHaveLength(1);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(calls).toEqual([]);
+      expect(parked).toEqual([]);
+      expect(commands.calls.some((call) => call[0] === 'xack')).toBe(false);
+      expect(logs.calls[0]).toEqual([
+        'error',
+        new Error('bad decode'),
+        { adapter: 'queue', topic: 'jobs', group: 'billing', id: '6-1' },
+      ]);
+      await queue.stop();
+    });
+
+    it('parks decode-failed at the ceiling with the raw text, the attempts, and the exhausted error, then acks', async () => {
+      const { queue, commands, parked, logs, calls, doorbell } = await decoding(
+        {
+          maxDeliveries: 3,
+          count: 3,
+        },
+      );
+      deliver(doorbell, entry());
+      await vi.waitFor(() => {
+        expect(parked).toHaveLength(1);
+      });
+
+      expect(calls).toEqual([]);
+      expect(parked[0]).toMatchObject({
+        operation: 'deliver',
+        subject: 'jobs:6-1',
+        attempts: 3,
+        payload: { reason: 'decode-failed', raw: 'code=SECRET-4821' },
+        error: { name: 'Error', message: 'queue: deliveries exhausted' },
+      });
+      expect(logs.calls).toContainEqual([
+        'error',
+        new Error('queue: deliveries exhausted'),
+        {
+          adapter: 'queue',
+          topic: 'jobs',
+          group: 'billing',
+          id: '6-1',
+          deliveries: 3,
+        },
+      ]);
+      await vi.waitFor(() => {
+        expect(commands.calls.filter((call) => call[0] === 'xack')).toEqual([
+          ['xack', 'hexok:queue:jobs', 'billing', '6-1'],
+        ]);
+      });
+      await queue.stop();
+    });
+
+    it('parks decode-failed for an entry already past the ceiling', async () => {
+      const { queue, parked, calls, doorbell } = await decoding({
+        maxDeliveries: 2,
+        count: 5,
+      });
+      deliver(doorbell, entry());
+      await vi.waitFor(() => {
+        expect(parked).toHaveLength(1);
+      });
+
+      expect(calls).toEqual([]);
+      expect(parked[0]).toMatchObject({
+        attempts: 5,
+        payload: { reason: 'decode-failed', raw: 'code=SECRET-4821' },
+      });
+      await queue.stop();
+    });
+
+    it('gives up a decodable entry past the ceiling as a normal give-up', async () => {
+      const { queue, parked, calls, doorbell } = await decoding({
+        maxDeliveries: 1,
+        count: 2,
+        decode: (raw) => ({ raw }),
+      });
+      deliver(doorbell, entry());
+      await vi.waitFor(() => {
+        expect(parked).toHaveLength(1);
+      });
+
+      expect(calls).toEqual([]);
+      expect(parked[0]?.payload).toEqual({
+        reason: 'deliveries-exhausted',
+        payload: { raw: 'code=SECRET-4821' },
+      });
+      await queue.stop();
+    });
+
+    it('acks a decode failure without parking when onError is drop or ack', async () => {
+      for (const onError of ['drop', 'ack'] as const) {
+        const { queue, commands, parked, calls, doorbell } = await decoding({
+          onError,
+          count: 1,
+        });
+        deliver(doorbell, entry());
+        await vi.waitFor(() => {
+          expect(commands.calls.some((call) => call[0] === 'xack')).toBe(true);
+        });
+        expect(parked).toEqual([]);
+        expect(calls).toEqual([]);
+        await queue.stop();
+      }
+    });
+
+    it('never parks a decode failure when maxDeliveries is unlimited', async () => {
+      const { queue, commands, parked, logs, doorbell } = await decoding({
+        maxDeliveries: 'unlimited',
+        count: 500,
+      });
+      deliver(doorbell, entry());
+      await vi.waitFor(() => {
+        expect(logs.calls).toHaveLength(1);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(parked).toEqual([]);
+      expect(commands.calls.some((call) => call[0] === 'xack')).toBe(false);
+      await queue.stop();
+    });
+
+    it('keeps the raw text of a sensitive entry out of the log and the park', async () => {
+      const { queue, parked, logs, doorbell } = await decoding({
+        maxDeliveries: 2,
+        count: 2,
+      });
+      deliver(doorbell, entry('sensitive', '1'));
+      await vi.waitFor(() => {
+        expect(parked).toHaveLength(1);
+      });
+
+      expect(parked[0]).toMatchObject({
+        attempts: 2,
+        payload: { reason: 'decode-failed', sensitive: true },
+        error: { name: 'Error', message: 'queue: deliveries exhausted' },
+      });
+      expect(parked[0]?.payload).toEqual({
+        reason: 'decode-failed',
+        sensitive: true,
+      });
+      expect(textOf(parked)).not.toContain('SECRET-4821');
+      expect(textOf(logs.calls)).not.toContain('SECRET-4821');
+      expect(textOf(logs.calls)).not.toContain('bad decode');
+      await queue.stop();
+    });
+  });
+
+  describe('retries', () => {
+    async function receiving(fields: string[]) {
+      vi.useFakeTimers();
+      const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
+        redis: 'redis://127.0.0.1:6379',
+      });
+      const base = FakeRedis.instances.length;
+      await queue.start();
+      const commands = FakeRedis.instances[base];
+      if (!commands) throw new Error('missing commands client');
+      const seen: Array<number | undefined> = [];
+      await subscribe(queue, 'jobs', {
+        consumerGroup: 'billing',
+        handler: async (message) => {
+          seen.push(message.retries);
+          return { retryInMs: 10 };
+        },
+      });
+      deliver(FakeRedis.instances[base + 1], [
+        ['hexok:queue:jobs', [['7-1', ['payload', '{"n":1}', ...fields]]]],
+      ]);
+      await vi.waitFor(() => {
+        expect(commands.calls.some((call) => call[0] === 'eval')).toBe(true);
+      });
+      const retry = commands.calls.find((call) => call[0] === 'eval');
+      await queue.stop();
+      return { seen, member: String(retry?.[7]) };
+    }
+
+    it('reads the retries field, counts one more on a replacement, and reads anything else as 0', async () => {
+      const three = await receiving(['retries', '3']);
+      expect(three.seen).toEqual([3]);
+      expect(three.member).toMatch(/^[0-9a-f-]{36}\.4:0:7:billing:/);
+
+      const none = await receiving([]);
+      expect(none.seen).toEqual([0]);
+      expect(none.member).toMatch(/^[0-9a-f-]{36}\.1:0:7:billing:/);
+    });
+
+    it.each(['x', '-1', '1.5', '', '1e3', '99999999999999999999'])(
+      'reads %j in the retries field as 0',
+      async (value) => {
+        const read = await receiving(['retries', value]);
+        expect(read.seen).toEqual([0]);
+        expect(read.member).toMatch(/^[0-9a-f-]{36}\.1:0:7:billing:/);
+      },
+    );
   });
 
   it('does not XCLAIM an empty snapshot and places JUSTID after ids', async () => {
@@ -3819,10 +4085,10 @@ describe('RedisQueue delayed entries, retry results, and slots', () => {
       ],
     ]);
     expect(String(retries[0]?.[7])).toMatch(
-      /^[0-9a-f-]{36}:0:7:billing:\{"attempt":1\}$/,
+      /^[0-9a-f-]{36}\.1:0:7:billing:\{"attempt":1\}$/,
     );
     expect(String(retries[1]?.[7])).toMatch(
-      /^[0-9a-f-]{36}:1:7:billing:\{"attempt":2\}$/,
+      /^[0-9a-f-]{36}\.1:1:7:billing:\{"attempt":2\}$/,
     );
     expect(commands.calls.some((call) => call[0] === 'xack')).toBe(false);
     await queue.stop();

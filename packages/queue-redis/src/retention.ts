@@ -289,6 +289,7 @@ export async function cleanTopic(
  * It replies one item per pair, in order: how many it moved, -1 when the stream was at its mark, or the error a key raised.
  * It moves at most `ARGV[1]` per pair, and never past the mark. Due is measured on the Redis clock.
  * A member that names a group gets a `group` field, which every other group acks without handling.
+ * A member whose id ends in `.<retries>` above 0 gets a `retries` field.
  */
 // Atomic, so two processes promoting at once move each member once.
 // A key of the wrong type fails only its own pair, so one bad topic does not hold back the others.
@@ -325,6 +326,12 @@ local function promote(delayed, stream, topic)
     if named > 0 then
       table.insert(fields, 'group')
       table.insert(fields, string.sub(member, third + 1, third + named))
+    end
+    -- A replacement carries its retry count in the id segment, as <uuid>.<retries>. A count of 0 adds no field, so the entry matches one from 4.0.
+    local retries = string.match(string.sub(member, 1, first - 1), '%.(%d+)$')
+    if retries ~= nil and tonumber(retries) > 0 then
+      table.insert(fields, 'retries')
+      table.insert(fields, retries)
     end
     if maxLen > 0 then
       redis.call('XADD', stream, 'MAXLEN', '~', maxLen, unpack(fields))

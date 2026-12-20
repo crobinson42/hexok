@@ -68,7 +68,7 @@ While idle, a queue sends one `XREAD` every `blockMs`, one promote script every 
 
 `publish(topic, payload, { delayMs })` adds the entry to the sorted set `<delayedPrefix><topic>`, scored with its due time on the Redis clock, and resolves the member's id. It does not `XADD`. A script reads Redis `TIME`, so a publisher whose clock is ahead cannot make an entry due early. Omitted or 0 publishes now.
 
-- A member is a random id, the `sensitive` flag, the group of a retry, and the encoded payload, so two identical payloads stay two entries.
+- A member is a random id, the `sensitive` flag, the group of a retry, and the encoded payload, so two identical payloads stay two entries. The id of a retry replacement is `<uuid>.<retries>`.
 - While it has a subscription, a queue runs one script every `promoteMs` for all its subscribed topics. For each topic it moves due members into the stream with `XADD`, oldest first, at most 1,000 a run. Due is measured on the Redis clock. A due entry reaches a free slot within `promoteMs` plus a round trip.
 - The script is atomic, so two processes promoting the same topic move each member once. A key of the wrong type fails only its own topic, and that failure is logged.
 - On a topic whose publisher set `maxLen`, a run never fills the stream past 90% of it, and skips while the stream is at that mark, so the cap does not delete the entries it moves. The queue logs an error after promote runs have found the stream at its mark for one minute, and again every minute it stays there.
@@ -80,6 +80,7 @@ A handler may return `{ retryInMs, payload? }`. One script adds the replacement 
 
 - The replacement goes only to the group that returned the result. It carries a `group` field, and every other group on the topic acks it without calling its handler or counting a delivery.
 - The replacement carries `payload`, or the entry's own payload when it is omitted. It keeps the entry's `sensitive` flag. It is a new entry, so its delivery count starts at 1, and `maxDeliveries` does not count across it.
+- `message.retries` counts the replacements before an entry. A publish has 0, and a replacement has its parent's count plus 1. The queue writes the count in the member's id as `<uuid>.<retries>`, and the promote script writes it to the entry as a `retries` field. An entry with 0 retries has no field, so it is byte for byte what 4.0 wrote. A missing or invalid field reads as 0. A crash or `'retry'` does not change it, and a republish from quarantine starts at 0. There is no `maxRetries`. A handler that retries with `{ retryInMs }` stops when it reads `message.retries` at its own limit and returns `'ack'` or `'drop'`.
 - When the entry is no longer pending, such as when another consumer acked it, the script adds nothing.
 - A `retryInMs` that is not a finite number, zero or more, or a `payload` that fails to encode, counts as a handler throw and follows `onError`.
 - Once `stop()` or `unsubscribe()` stops waiting, a handler that returns a retry result runs no script. Its entry stays pending for another consumer.
@@ -108,7 +109,7 @@ The publisher decides, Redis remembers, and subscribers follow.
 
 ### Quarantine
 
-There is no dead-letter stream. An optional `quarantine` sink parks a failed encode or `XADD`, a missing payload, a decode failure, and a give-up. A parked deliver record has `source: 'queue'`, `operation: 'deliver'`, and `subject` `topic:id`. Those three fields are the same for a missing payload, a decode failure, and a give-up. A give-up is the one whose error message is `queue: deliveries exhausted`, with `attempts` set to the count. A sensitive give-up parks no payload. A handler `'drop'` is not parked. Without a durable sink, acknowledging a give-up discards the entry. Quarantine has no replay method. A republish is a new entry, so its delivery count starts at 1. An entry that `keepUnfinishedFor` or `maxLen` removes is not parked. An encode failure rejects `publish` and does not call `XADD`. A missing payload or a decode failure is acked after it is parked.
+There is no dead-letter stream. An optional `quarantine` sink parks a failed encode or `XADD`, a missing payload, a decode failure, and a give-up. A parked deliver record has `source: 'queue'`, `operation: 'deliver'`, and `subject` `topic:id`. Those three fields are the same for a missing payload, a decode failure, and a give-up. A give-up is the one whose error message is `queue: deliveries exhausted`, with `attempts` set to the count. A sensitive give-up parks no payload. A handler `'drop'` is not parked. Without a durable sink, acknowledging a give-up discards the entry. Quarantine has no replay method. A republish is a new entry, so its delivery count starts at 1. An entry that `keepUnfinishedFor` or `maxLen` removes is not parked. An encode failure rejects `publish` and does not call `XADD`. A missing payload is acked after it is parked. So is a decode failure of the default `decode`. With a `decode` you pass, a decode failure follows `onError` and `maxDeliveries`, and parks `{ reason: 'decode-failed' }` only at the ceiling, as [Configuration](#configuration) says.
 
 ## Lifecycle
 
@@ -223,7 +224,7 @@ Every log carries `adapter: 'queue'`. `connection` is `commands` or `blocking`, 
 | `blockMs` | `1000` | How long one doorbell `XREAD` blocks before it reads again. A topic subscribed during a read joins the next one. |
 | `maxLen` | unset | About the most entries a topic may hold. Past it, each publish deletes the oldest, finished or not. |
 | `encode` | `JSON.stringify` | Turns a payload into the `payload` field. |
-| `decode` | `JSON.parse` | Turns the `payload` field back. A bad entry throws `queue: entry is not JSON` and does not include the text. A failure parks the entry and acks it. |
+| `decode` | `JSON.parse` | Turns the `payload` field back. The default throws `queue: entry is not JSON` for a bad entry, without the text, and a failure parks the entry and acks it at once. Passing `decode`, even `JSON.parse`, opts into retry semantics: a decode error counts as a handler throw. It follows `onError`, which defaults to `'retry'`, and `maxDeliveries`, and the handler is not called. At the ceiling the queue logs `queue: deliveries exhausted`, parks `{ reason: 'decode-failed', raw }` with `attempts`, and acks. `'unlimited'` never parks. `onError: 'ack'` or `'drop'` acks the first failure and parks nothing. |
 | `logger` | the console, `warn` and `error` only | A structural `LogSink`. `@hexok/logger` and `console` fit it. Pass a `NoopLogger` from `@hexok/logger` to print nothing. |
 | `quarantine` | unset | A structural `ParkSink`, such as `@hexok/quarantine`. It receives what the queue cannot publish or deliver. |
 
@@ -288,10 +289,10 @@ To keep a secret unreadable in Redis, encrypt it. The application owns the keys 
 
 - **Around `publish` and the handler.** Encrypt the payload, or only its secret field, before `publish`, and decrypt it in the handler. The application chooses which messages to encrypt. Both sides know the topic, so the cipher can authenticate it as additional data.
   - A decrypt error that the handler throws follows `onError`. With the default `'retry'`, the entry is delivered again up to `maxDeliveries`, so a key fixed in that time saves the message. At the ceiling, the entry is acked, and a sensitive one parks without its payload. With `'drop'`, the first error acks the entry and parks nothing.
-  - To allow more time, return `{ retryInMs }` without a `payload`. The new entry keeps the encrypted payload and its delivery count starts at 1. `maxDeliveries` does not limit these retries, so the application must.
+  - To allow more time, return `{ retryInMs }` without a `payload`. The new entry keeps the encrypted payload and its delivery count starts at 1. `maxDeliveries` does not limit these retries, so the application does, with `message.retries`.
   - When a handler returns `{ retryInMs, payload }`, encrypt that `payload` too. The queue stores it as it is given.
 - **In `encode` and `decode`.** They cover stream entries, delayed entries, and retries, including a replacement `payload`, for every topic of the instance. They do not get the topic or the `sensitive` flag. Every publisher and subscriber of a topic needs a matching pair. A message that is not `sensitive` still parks its plain payload after a failed publish or a give-up.
-  - A `decode` error acks the entry at once. It does not use `onError` or `maxDeliveries`, so that group loses the message. With a wrong key, the subscriber's groups lose every entry it reads and cannot decode, on every topic.
+  - A `decode` error follows `onError` and `maxDeliveries`, as a handler throw does, and the handler is not called. With the default `'retry'`, a key fixed in time saves the entry. At the ceiling the entry is acked and parked. With a wrong key, the subscriber's groups retry every entry they read, on every topic, until it reaches the ceiling. With `onError: 'drop'` or `'ack'`, the first error acks the entry and parks nothing.
 
 In quarantine, errors, and logs:
 
@@ -301,7 +302,7 @@ In quarantine, errors, and logs:
 - A failed `ZADD` for a delayed publish, and a failed retry script, are scrubbed the same way for every entry, sensitive or not, before they are thrown or logged.
 - A failed `XADD` for a message that is not sensitive rejects with the Redis error. It keeps `command.name`.
 - An error from one of the queue's own Redis commands holds no command arguments, whether the queue throws or logs it and whether the entry is sensitive or not. Where the error keeps `command`, its `args` are redacted. Arguments that Redis quotes are cut from the message.
-- A sensitive entry that fails to decode parks no `raw`. Its log and parked error say only `queue: decode failed`.
+- A sensitive entry that fails to decode parks no `raw`. Its log says only `queue: decode failed`. At the ceiling it parks `{ reason: 'decode-failed', sensitive: true }`.
 - An error the handler throws is logged as thrown.
 
 A parked record's `context` is `{ adapter: 'redis' }`. A `publish()` that rejects with `StoppedBeforeReply` is parked too, with `context` `{ adapter: 'redis', outcome: 'unknown' }`, since Redis may have stored it. A replay from quarantine can then deliver it twice.
@@ -323,6 +324,12 @@ The report lists what was trimmed, removed, destroyed, and deleted. `trimmed` li
 `maintain()` decides from `XINFO`, and Redis can change before it acts. Each removal is one Lua script that checks again and acts in one step. A consumer is removed only while `XPENDING` shows it owns no entry. A group is destroyed only while it has no consumers, nothing pending, and no entry after its last-delivered id. A stream is deleted only while it has no groups and its last id is still old, measured on the Redis clock. What a script keeps, and what another run removed first, is not reported as removed, destroyed, or deleted, and is not logged. `unsubscribe()` and `stop()` use the same consumer script. A consumer kept with pending entries, such as one that returned `'retry'`, is left for `XAUTOCLAIM` or a later `maintain()`.
 
 `stop()` interrupts `maintain()`, which then rejects with the `LifecycleError` code.
+
+## Upgrade to 4.1
+
+1. `message.retries` is new. Nothing needs to change. `RedisQueue` sets it on every message.
+2. If you pass `decode`, a decode failure used to ack the entry and park it. It now follows `onError` and `maxDeliveries`, like a handler throw. A `decode` that throws on bad input retries it until the ceiling, then parks it. Set `onError: 'drop'` to ack on the first failure. The default `decode` is unchanged.
+3. Deploy processes in any order. A 4.0 process promotes a retry replacement without its `retries` field, so the count restarts at 0 for that entry. Nothing is lost. Until the last 4.0 process that subscribes to a topic is gone, a count can be lower than the real one.
 
 ## Upgrade from 3.x
 

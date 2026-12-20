@@ -180,7 +180,8 @@ describe.skipIf(!url)('RedisSessionStore', () => {
 
   it('runs Sessions end to end with the same results as the memory store', async () => {
     const { store } = await started();
-    const memory = new MemorySessionStore<z.infer<typeof actorSchema>>({
+    const memory = new MemorySessionStore({
+      identity: actorSchema,
       idleSeconds: 60,
       absoluteSeconds: 600,
     });

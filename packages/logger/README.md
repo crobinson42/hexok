@@ -54,15 +54,15 @@ const logger = new RedactingLogger({ sink: new JsonLineLogger(), redact });
 
 `redact.error(error)` is called once for each original `Error` in a log call, outermost first, with the `Error` as it was thrown. Its own properties are there to read, such as a driver's `keyValue`. It returns:
 
-- `undefined`, or the same `Error`, to keep it.
+- `undefined`, `null`, or the same `Error`, to keep it. Any other value that is not a string or an `Error` throws a `TypeError`.
 - A string, for the same error with that message. hexok builds the copy.
 - An `Error`, which replaces the original outright. hexok does not call the callback for it, and still walks its `cause` and `errors`.
 
-A copy is a plain `Error`, or an `AggregateError` when the original is one. It has the original `name`, the new message, the original stack frames under a header that holds the new message, the redacted `cause` or `errors`, and the safe `code` of `normalizeError`. It has no other own property, and it is not an instance of a subclass. A replacement is returned as it is, with its own properties, unless its `cause` or `errors` needed redaction. hexok then copies it, and the copy keeps the safe `code` only. A cause or member that is not an `Error` is left out of a copy. An error returns as the same object when nothing below it changed. The input is never changed. A throw from the callback reaches the caller of the log method.
+A copy is a plain `Error`, or an `AggregateError` when the original is one. It has the original `name`, the new message, a stack whose header holds the new message above the original call sites, the redacted `cause` or `errors`, and the safe `code` of `normalizeError`. It has no other own property, and it is not an instance of a subclass. A replacement is returned as it is, with its own properties, unless its `cause` or `errors` needed redaction. hexok then copies it, and the copy keeps the safe `code` only. A cause or member that is not an `Error` is left out of a copy. An error returns as the same object when nothing reachable from it changed, through a cycle too. When any error in a cycle needs a copy, every error in the cycle is copied, and a copy never points at an original that a copy replaces. A link that would close a cycle of copies is left out, so a copy can have no `cause` where the original had one. The input is never changed. A throw from the callback reaches the caller of the log method.
 
 hexok walks:
 
-- the `Error` passed to `error()`, and its `cause`, and the members of an `AggregateError`, at any depth, with a guard against a cycle;
+- the `Error` passed to `error()`, and its `cause`, and the members of an `AggregateError`, at any depth. The callback runs once for each original in the whole call, the logged error and the fields together, and its decisions are shared;
 - every `Error` in the fields of every level, at any depth in plain objects and arrays, copying only what changed, with `'[Circular]'` where a container repeats;
 - child bindings, once, when `child()` makes the logger.
 

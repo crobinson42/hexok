@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryLogger, type Redact, RedactingLogger } from './index.js';
 
 /**
- * The policy StaffDuty and DutyHire carry in `redaction.ts`, written against
- * the public API: an error that quotes values becomes the same error with
+ * A typical application policy, written against the public API: an error that quotes values becomes the same error with
  * `message withheld`, a safe `code`, and a constant `codeName`.
  */
 const QUOTING_NAME = /^(Mongo|BSON)|^ReplyError$/;

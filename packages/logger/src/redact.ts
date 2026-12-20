@@ -25,17 +25,39 @@ export interface Redact {
   error?(error: Error): Error | string | undefined;
 }
 
+/** The decision for one original `Error`, and the errors below it. */
+interface Node {
+  /** The error whose properties a result is made from: the original, or a replacement. */
+  readonly source: Error;
+  /** The message a string decision gave. */
+  readonly message: string | undefined;
+  /** What `source` points at with `cause` and `errors`, in that order. */
+  readonly children: readonly Error[];
+  /** The decision alone makes the result differ from the original. */
+  readonly decided: boolean;
+}
+
 /** What one log call has already decided. */
 interface Run {
   readonly redact: Redact;
-  /** The result for each original `Error`, so the callback sees each one once. */
-  readonly done: Map<Error, Error>;
-  /** The errors above the one being walked, to find a cycle. */
-  readonly path: Set<Error>;
+  /** The decision for each original `Error`, so the callback sees each one once. */
+  readonly nodes: Map<Error, Node>;
+  /** Errors whose result is not the error itself: decided, or reaching one that is. */
+  readonly changed: Set<Error>;
+  /** The result for each error already built. */
+  readonly results: Map<Error, Error>;
+  /** Errors being built, to drop an edge that closes a cycle of copies. */
+  readonly building: Set<Error>;
 }
 
 export function newRun(redact: Redact): Run {
-  return { redact, done: new Map(), path: new Set() };
+  return {
+    redact,
+    nodes: new Map(),
+    changed: new Set(),
+    results: new Map(),
+    building: new Set(),
+  };
 }
 
 /**
@@ -66,78 +88,124 @@ export function redactFieldsWith(fields: LogFields, run: Run): LogFields {
   return walkFields(fields, visit);
 }
 
+/**
+ * Three steps. First, walk the `cause` and `errors` graph from `error` and
+ * call the callback once for each original, recording its decision. Second,
+ * find every error that needs a copy: one whose decision changes it, and every
+ * error that reaches such an error, through a cycle too. Third, build the
+ * copies. A copy never points at an original that a copy replaces, so an edge
+ * that would close a cycle of copies is dropped.
+ */
 export function redactWith(error: Error, run: Run): Error {
-  const known = run.done.get(error);
-  if (known !== undefined) return known;
-  const result = redactOne(error, run);
-  run.done.set(error, result);
-  return result;
+  settle(discover(error, run), run);
+  return resultOf(error, run);
 }
 
-function redactOne(error: Error, run: Run): Error {
-  const decision = run.redact.error?.(error);
+/** Calls the callback for each error not yet seen below `root`, outermost first. Resolves the new ones. */
+function discover(root: Error, run: Run): Error[] {
+  const fresh: Error[] = [];
+  const pending: Error[] = [root];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (run.nodes.has(next)) continue;
+    const node = decide(next, run.redact);
+    run.nodes.set(next, node);
+    fresh.push(next);
+    for (let i = node.children.length - 1; i >= 0; i -= 1) {
+      pending.push(node.children[i] as Error);
+    }
+  }
+  return fresh;
+}
+
+function decide(error: Error, redact: Redact): Node {
+  const decision = redact.error?.(error);
   let source = error;
   let message: string | undefined;
   if (typeof decision === 'string') {
     message = decision;
   } else if (isError(decision)) {
     source = decision;
-  } else if (decision !== undefined) {
+  } else if (decision !== undefined && decision !== null) {
     throw new TypeError(
       'logger: redact.error returns an Error, a string, or undefined',
     );
   }
-  const replaced = source !== error;
-  const sourceMessage = text(read(source, 'message'));
-  const messageChanged = message !== undefined && message !== sourceMessage;
+  const decided =
+    source !== error ||
+    (message !== undefined && message !== text(read(source, 'message')));
+  return { source, message, children: childrenOf(source), decided };
+}
 
-  run.path.add(error);
-  run.path.add(source);
-  let changed = false;
-  const causeOf = read(source, 'cause');
-  let cause: Error | undefined;
-  if (isError(causeOf)) {
-    if (run.path.has(causeOf)) {
-      // A replacement that points back at the original would keep what the policy removed.
-      if (replaced) changed = true;
-    } else {
-      cause = redactWith(causeOf, run);
-      if (cause !== causeOf) changed = true;
+function childrenOf(source: Error): Error[] {
+  const children: Error[] = [];
+  const cause = read(source, 'cause');
+  if (isError(cause)) children.push(cause);
+  for (const member of aggregateMembers(source) ?? []) {
+    if (isError(member)) children.push(member);
+  }
+  return children;
+}
+
+/** Marks the errors in `fresh` that a result must differ for. An error seen before is already final. */
+function settle(fresh: readonly Error[], run: Run): void {
+  for (const error of fresh) {
+    if ((run.nodes.get(error) as Node).decided) run.changed.add(error);
+  }
+  let moved = true;
+  while (moved) {
+    moved = false;
+    for (const error of fresh) {
+      if (run.changed.has(error)) continue;
+      const node = run.nodes.get(error) as Node;
+      if (node.children.some((child) => run.changed.has(child))) {
+        run.changed.add(error);
+        moved = true;
+      }
     }
   }
-  const memberList = aggregateMembers(source);
-  const members: Error[] = [];
-  if (memberList !== undefined) {
-    for (const member of memberList) {
-      if (!isError(member)) {
-        if (replaced) changed = true;
-        continue;
-      }
-      if (run.path.has(member)) {
-        if (replaced) changed = true;
-        continue;
-      }
-      const safe = redactWith(member, run);
-      if (safe !== member) changed = true;
-      members.push(safe);
-    }
-  }
-  run.path.delete(error);
-  run.path.delete(source);
+}
 
-  if (!changed && !messageChanged) return source;
-  return copyOf(source, {
-    message: message ?? sourceMessage,
+function resultOf(error: Error, run: Run): Error {
+  const known = run.results.get(error);
+  if (known !== undefined) return known;
+  const node = run.nodes.get(error) as Node;
+  const sourceMessage = text(read(node.source, 'message'));
+  const messageChanged =
+    node.message !== undefined && node.message !== sourceMessage;
+  if (!messageChanged && !node.children.some((c) => run.changed.has(c))) {
+    run.results.set(error, node.source);
+    return node.source;
+  }
+  run.building.add(error);
+  const children = new Map<Error, Error>();
+  for (const child of node.children) {
+    if (!run.building.has(child)) children.set(child, resultOf(child, run));
+  }
+  run.building.delete(error);
+  const cause = read(node.source, 'cause');
+  const members = aggregateMembers(node.source);
+  const copy = copyOf(node.source, {
+    message: node.message ?? sourceMessage,
+    sourceMessage,
     messageChanged,
-    cause,
-    members: memberList === undefined ? undefined : members,
+    cause: isError(cause) ? children.get(cause) : undefined,
+    members:
+      members === undefined
+        ? undefined
+        : members
+            .filter(isError)
+            .map((member) => children.get(member))
+            .filter((member): member is Error => member !== undefined),
   });
+  run.results.set(error, copy);
+  return copy;
 }
 
 function copyOf(
   source: Error,
   parts: {
     message: string;
+    sourceMessage: string;
     messageChanged: boolean;
     cause: Error | undefined;
     members: Error[] | undefined;
@@ -161,7 +229,7 @@ function copyOf(
   const stack = read(source, 'stack');
   if (typeof stack === 'string') {
     copy.stack = parts.messageChanged
-      ? [`${name}: ${parts.message}`, ...frames(stack)].join('\n')
+      ? rebuiltStack(stack, name, parts.sourceMessage, parts.message)
       : stack;
   }
   const code = safeCodeOf(source);
@@ -169,7 +237,26 @@ function copyOf(
   return copy;
 }
 
-/** The lines of a stack that are call sites. The header holds the message. */
-function frames(stack: string): string[] {
-  return stack.split('\n').filter((line) => /^\s+at /.test(line));
+/**
+ * The stack with the new message in its header. V8 writes the header when the
+ * error is made, so it can name another class than `name` does. The old
+ * message is found on the first line, the header before it is replaced, and
+ * the rest is kept. When it is not there, only the call-site lines are kept,
+ * because the other lines could hold the old message.
+ */
+function rebuiltStack(
+  stack: string,
+  name: string,
+  oldMessage: string,
+  message: string,
+): string {
+  const at = oldMessage === '' ? -1 : stack.indexOf(oldMessage);
+  const rest =
+    at >= 0 && !stack.slice(0, at).includes('\n')
+      ? stack.slice(at + oldMessage.length)
+      : `\n${stack
+          .split('\n')
+          .filter((line) => /^\s+at /.test(line))
+          .join('\n')}`;
+  return `${name}: ${message}${rest}`;
 }

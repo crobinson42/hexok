@@ -7,3 +7,5 @@ Add `RedactingLogger({ sink, redact })`, `Redact`, `redactError(error, redact)`,
 The README has a Redaction section in place of "Redaction is the application's job". It says what hexok walks, what the callback decides, and what passes through unwalked. A callback that returns `null` keeps the error, like `undefined`. When an error in a cycle needs a copy, every error in the cycle is copied, and a link that would close a cycle of copies is left out, so no copy points at an original. A replacement that is another original of the same call, such as an unwrapped `cause`, takes that original's own result, so one original has one result in a call.
 
 `@hexok/logger` is 0.x, so this minor is outside the `^0.2` range of `@hexok/logger-sentry` and `@hexok/logger-newrelic`. Upgrade them together with it.
+
+The field walk of every logger and of `normalizeFields` stops at 64 levels of plain objects and arrays below the fields. A container at that level is written as `'[Truncated]'`, as a repeat is written as `'[Circular]'`. A deeper value no longer throws out of a log call.

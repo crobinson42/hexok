@@ -33,7 +33,7 @@ It stops at four levels of errors and skips an error already on the path above i
 
 It drops every other own property. Libraries put the data a request carried on their errors, such as the `keyValue` of a Mongo duplicate key error, so a copied property can write an email address or a token to your logs. A hexok catalog error keeps `name`, `message`, and a safe `code`, and loses `catalog` and `data`. Without normalization, `JSON.stringify` writes those properties and drops `message` and `stack`.
 
-The walk goes through plain objects and arrays only. A class instance, a `Date`, and a `Map` pass through, so their own `toJSON` or serialization still applies. An `Error` inside a class instance is written as that instance serializes it, which for an `Error` property is `{}` or its own properties. A plain object or array that holds an `Error` is copied, and the copy has string keys only. One that holds no `Error` is passed on as it is. A plain object or array that contains itself is written as `'[Circular]'` at the repeat.
+The walk goes through plain objects and arrays only. A class instance, a `Date`, and a `Map` pass through, so their own `toJSON` or serialization still applies. An `Error` inside a class instance is written as that instance serializes it, which for an `Error` property is `{}` or its own properties. A plain object or array that holds an `Error` is copied, and the copy has string keys only. One that holds no `Error` is passed on as it is. A plain object or array that contains itself is written as `'[Circular]'` at the repeat. One nested 64 levels below the fields is written as `'[Truncated]'`, so a deep value cannot throw out of a log call or grow its output. The copy of its ancestors is made for that too.
 
 Normalization does not redact. An error `message` can still quote data, and so can a `cause` message and a field value. See [Redaction](#redaction).
 
@@ -63,7 +63,7 @@ A copy is a plain `Error`, or an `AggregateError` when the original is one. It h
 hexok walks:
 
 - the `Error` passed to `error()`, and its `cause`, and the members of an `AggregateError`, at any depth. The callback runs once for each original in the whole call, the logged error and the fields together, and its decisions are shared;
-- every `Error` in the fields of every level, at any depth in plain objects and arrays, copying only what changed, with `'[Circular]'` where a container repeats;
+- every `Error` in the fields of every level, at any depth in plain objects and arrays, copying only what changed, with `'[Circular]'` where a container repeats, and `'[Truncated]'` for a plain object or array nested 64 levels below the fields;
 - child bindings, once, when `child()` makes the logger.
 
 An `Error` stays an `Error` after redaction, because the sinks normalize it and `SentryLogger` sends the object itself.

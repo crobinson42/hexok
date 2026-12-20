@@ -937,6 +937,86 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
     }
   });
 
+  it('dropIdleGroups keeps a group with unread entries and destroys one that read everything', async () => {
+    const keyPrefix = newPrefix();
+    const admin = probe();
+    const backlog = `${keyPrefix}backlog`;
+    const drained = `${keyPrefix}drained`;
+    const t = Date.now() - 60_000;
+    const read = async (key: string) => {
+      const reply = await admin.xreadgroup(
+        'GROUP',
+        'workers',
+        'hexok:gone:1',
+        'COUNT',
+        1,
+        'STREAMS',
+        key,
+        '>',
+      );
+      const id = (reply as [string, [string, string[]][]][])[0]?.[1][0]?.[0];
+      await admin.xack(key, 'workers', id ?? '');
+      await admin.xgroup('DELCONSUMER', key, 'workers', 'hexok:gone:1');
+    };
+    // The workers are down: no consumers, nothing pending, and an entry after the last one they read.
+    await admin.xadd(backlog, `${t}-0`, 'payload', '1');
+    await admin.xgroup('CREATE', backlog, 'workers', '0');
+    await read(backlog);
+    await admin.xadd(backlog, `${t + 1}-0`, 'payload', '2');
+    // A group that read everything, from a stream the trim has emptied.
+    await admin.xadd(drained, `${t}-0`, 'payload', '1');
+    await admin.xgroup('CREATE', drained, 'workers', '0');
+    await read(drained);
+    await admin.xtrim(drained, 'MAXLEN', 0);
+
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: process.env.REDIS_URL ?? '',
+      keyPrefix,
+    });
+    queues.push(queue);
+    await queue.start();
+    const options = { dropIdleGroups: { idleMs: 1000 } };
+    const expectedSkip = [
+      { key: backlog, reason: 'unread-entries', group: 'workers' },
+    ];
+
+    const dry = await queue.maintain(options);
+    expect(dry.groupsDestroyed).toEqual([
+      { topic: 'drained', group: 'workers' },
+    ]);
+    expect(dry.skipped).toEqual(expectedSkip);
+
+    const real = await queue.maintain({ ...options, dryRun: false });
+    expect(real.groupsDestroyed).toEqual([
+      { topic: 'drained', group: 'workers' },
+    ]);
+    expect(real.skipped).toEqual(expectedSkip);
+    const groups = (await admin.xinfo('GROUPS', backlog)) as unknown[][];
+    expect(groups.map((group) => group[1])).toEqual(['workers']);
+    expect(await admin.xinfo('GROUPS', drained)).toEqual([]);
+
+    // Once the backlog is read the group goes.
+    await read(backlog);
+    const after = await queue.maintain({ ...options, dryRun: false });
+    expect(after.groupsDestroyed).toEqual([
+      { topic: 'backlog', group: 'workers' },
+    ]);
+    expect(after.skipped).toEqual([]);
+    await admin.del(backlog, drained);
+  });
+
+  it('the group script keeps a group with an entry after its last-delivered id', async () => {
+    const admin = probe();
+    const key = `${newPrefix()}jobs`;
+    await admin.xgroup('CREATE', key, 'unread', '0', 'MKSTREAM');
+    await admin.xadd(key, '*', 'payload', '1');
+    expect(await destroyIdleGroup(admin, key, 'unread')).toBe('unread');
+    await admin.xgroup('CREATE', key, 'caught-up', '$');
+    expect(await destroyIdleGroup(admin, key, 'caught-up')).toBe('removed');
+    await admin.del(key);
+  });
+
   it('stop and maintain remove an idle consumer that owns nothing', async () => {
     const keyPrefix = newPrefix();
     const admin = probe();
@@ -987,8 +1067,8 @@ console.log(JSON.stringify({ growth, total: count * payload.length }));
     const admin = probe();
     const key = `${newPrefix()}jobs`;
     await admin.xgroup('CREATE', key, 'busy', '0', 'MKSTREAM');
-    await admin.xgroup('CREATE', key, 'idle', '0');
     await admin.xadd(key, '*', 'payload', '1');
+    await admin.xgroup('CREATE', key, 'idle', '$');
     await admin.xreadgroup(
       'GROUP',
       'busy',

@@ -92,6 +92,8 @@ export async function main(env: Env): Promise<void> {
     subscriptions.push(
       await subscribeHandler(runtime.domainEventsQueue, handler, {
         maxDeliveries: 'unlimited',
+        quarantine: runtime.quarantine,
+        logger: runtime.logger,
       }),
     );
   }

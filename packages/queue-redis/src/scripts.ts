@@ -100,8 +100,12 @@ export async function ackDeleted(
   return Array.isArray(reply) ? reply.map(String) : [];
 }
 
-/** Destroys a group only while it has no consumers and nothing pending. */
-// Atomic, because a consumer can join between the XINFO that maintain() read and the destroy, which would drop its cursor.
+/**
+ * Destroys a group only while it has no consumers, nothing pending, and no entry after its last-delivered id.
+ * Replies 2 for a group with an entry it has not read. An entry the stream trimmed lies before that id and does not count.
+ * `XRANGE` with an exclusive start needs Redis 6.2.
+ */
+// Atomic, because a consumer can join, or a message can be published, between the XINFO that maintain() read and the destroy.
 export const destroyIdleGroupScript = `${groupLookup}
 local group = groupOf(KEYS[1], ARGV[1])
 if group == nil then
@@ -109,6 +113,9 @@ if group == nil then
 end
 if group['consumers'] > 0 or group['pending'] > 0 then
   return 0
+end
+if #redis.call('XRANGE', KEYS[1], '(' .. group['last-delivered-id'], '+', 'COUNT', 1) > 0 then
+  return 2
 end
 redis.call('XGROUP', 'DESTROY', KEYS[1], ARGV[1])
 return 1
@@ -142,13 +149,14 @@ redis.call('DEL', KEYS[1])
 return 1
 `;
 
-/** `kept` when the group gained a consumer or a pending entry. */
+/** `kept` when the group gained a consumer or a pending entry. `unread` when an entry waits after its last-delivered id. */
 export async function destroyIdleGroup(
   commands: Redis,
   key: string,
   group: string,
-): Promise<ScriptOutcome> {
+): Promise<ScriptOutcome | 'unread'> {
   const reply = await commands.eval(destroyIdleGroupScript, 1, key, group);
+  if (reply === 2) return 'unread';
   return verdict(reply, 'group destroy');
 }
 

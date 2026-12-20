@@ -191,6 +191,17 @@ class FakeRedis extends EventEmitter {
     return Promise.resolve(tail === undefined ? [] : [[tail, []]]);
   }
 
+  /** Stream keys with an entry after every group's last-delivered id. `XRANGE` on them finds one. */
+  readonly unread = new Set<string>();
+
+  xrange(...args: unknown[]): Promise<unknown[]> {
+    this.calls.push(['xrange', ...args]);
+    const key = String(args[0]);
+    return Promise.resolve(
+      this.unread.has(key) ? [['9-0', ['payload', '{}']]] : [],
+    );
+  }
+
   /** XPENDING replies by consumer name. A consumer not listed owns nothing. */
   pendingByConsumer = new Map<string, unknown[]>();
 
@@ -264,6 +275,7 @@ class FakeRedis extends EventEmitter {
     if (script === destroyIdleGroupScript) {
       const [, key, group] = args;
       if (this.#seen(['CONSUMERS', key, group]).length > 0) return 0;
+      if (this.unread.has(String(key))) return 2;
       await this.xgroup('DESTROY', key, group);
       return 1;
     }
@@ -1611,7 +1623,11 @@ describe('RedisQueue commands', () => {
       { topic: 'old', group: 'billing' },
     ]);
     expect(dropped.skipped).toEqual([
-      { key: 'hexok:queue:fresh', reason: 'never-delivered' },
+      {
+        key: 'hexok:queue:fresh',
+        reason: 'never-delivered',
+        group: 'billing',
+      },
     ]);
     expect(callsOf(commands, 'DESTROY')).toEqual([
       ['xgroup', 'DESTROY', 'hexok:queue:old', 'billing'],
@@ -3026,6 +3042,106 @@ describe('RedisQueue reliability', () => {
     expect(commands.calls.some((call) => call[0] === 'del')).toBe(false);
     expect(report.groupsDestroyed).toEqual([]);
     expect(report.streamsDeleted).toEqual([]);
+    await queue.stop();
+  });
+
+  it.each([true, false])(
+    'maintain keeps a group with unread entries and reports it as skipped, dry run %s',
+    async (dryRun) => {
+      const now = Date.now();
+      const old = `${now - 60_000}-0`;
+      const queue = new RedisQueue({
+        keepUnfinishedFor: 'forever',
+        redis: 'redis://127.0.0.1:6379',
+      });
+      await queue.start();
+      const commands = FakeRedis.instances[0];
+      if (!commands) throw new Error('missing commands client');
+      const key = 'hexok:queue:jobs';
+      scriptStream(commands, key, {
+        length: 2,
+        lastGeneratedId: old,
+        groups: 1,
+        firstId: old,
+      });
+      scriptGroup(commands, key, {
+        name: 'billing',
+        consumers: 0,
+        pending: 0,
+        lastDeliveredId: old,
+      });
+      commands.unread.add(key);
+
+      const report = await queue.maintain({
+        dryRun,
+        topics: ['jobs'],
+        dropIdleGroups: { idleMs: 1000 },
+        dropIdleStreams: { idleMs: 1000 },
+      });
+
+      expect(commands.calls).toContainEqual([
+        'xrange',
+        key,
+        `(${old}`,
+        '+',
+        'COUNT',
+        1,
+      ]);
+      expect(callsOf(commands, 'DESTROY')).toHaveLength(0);
+      expect(commands.scripts).toEqual([]);
+      expect(commands.calls.some((call) => call[0] === 'del')).toBe(false);
+      expect(report.groupsDestroyed).toEqual([]);
+      expect(report.streamsDeleted).toEqual([]);
+      expect(report.skipped).toEqual([
+        { key, reason: 'unread-entries', group: 'billing' },
+      ]);
+      await queue.stop();
+    },
+  );
+
+  it('maintain keeps and reports a group that got an entry after the check', async () => {
+    const now = Date.now();
+    const old = `${now - 60_000}-0`;
+    const queue = new RedisQueue({
+      keepUnfinishedFor: 'forever',
+      redis: 'redis://127.0.0.1:6379',
+    });
+    await queue.start();
+    const commands = FakeRedis.instances[0];
+    if (!commands) throw new Error('missing commands client');
+    const key = 'hexok:queue:jobs';
+    scriptStream(commands, key, {
+      length: 1,
+      lastGeneratedId: old,
+      groups: 1,
+      firstId: old,
+    });
+    scriptGroup(commands, key, {
+      name: 'billing',
+      consumers: 0,
+      pending: 0,
+      lastDeliveredId: old,
+    });
+    // XRANGE finds nothing, then an entry arrives before the script runs.
+    const xrange = commands.xrange.bind(commands);
+    commands.xrange = async (...args: unknown[]) => {
+      const found = await xrange(...args);
+      commands.unread.add(key);
+      return found;
+    };
+
+    const report = await queue.maintain({
+      dryRun: false,
+      topics: ['jobs'],
+      dropIdleGroups: { idleMs: 1000 },
+    });
+
+    expect(commands.scripts).toEqual([destroyIdleGroupScript]);
+    expect(callsOf(commands, 'DESTROY')).toHaveLength(0);
+    expect(report.groupsDestroyed).toEqual([]);
+    expect(report.skipped).toEqual([
+      { key, reason: 'unread-entries', group: 'billing' },
+    ]);
     await queue.stop();
   });
 

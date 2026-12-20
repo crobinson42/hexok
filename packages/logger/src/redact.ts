@@ -48,6 +48,8 @@ interface Run {
   readonly results: Map<Error, Error>;
   /** Errors being built, to drop an edge that closes a cycle of copies. */
   readonly building: Set<Error>;
+  /** Errors discovered and not yet settled. */
+  fresh: Error[];
 }
 
 export function newRun(redact: Redact): Run {
@@ -57,6 +59,7 @@ export function newRun(redact: Redact): Run {
     changed: new Set(),
     results: new Map(),
     building: new Set(),
+    fresh: [],
   };
 }
 
@@ -84,8 +87,18 @@ export function redactFields(fields: LogFields, redact: Redact): LogFields {
 }
 
 export function redactFieldsWith(fields: LogFields, run: Run): LogFields {
+  prepareFields(fields, run);
   const visit: ErrorVisitor = (error) => redactWith(error, run);
   return walkFields(fields, visit);
+}
+
+/** Discovers every error in `fields`, so one call decides all its originals before it builds any result. */
+export function prepareFields(fields: LogFields, run: Run): void {
+  walkFields(fields, (error) => {
+    discover(error, run);
+    return error;
+  });
+  settle(run);
 }
 
 /**
@@ -97,24 +110,27 @@ export function redactFieldsWith(fields: LogFields, run: Run): LogFields {
  * that would close a cycle of copies is dropped.
  */
 export function redactWith(error: Error, run: Run): Error {
-  settle(discover(error, run), run);
+  discover(error, run);
+  settle(run);
   return resultOf(error, run);
 }
 
-/** Calls the callback for each error not yet seen below `root`, outermost first. Resolves the new ones. */
-function discover(root: Error, run: Run): Error[] {
-  const fresh: Error[] = [];
+/** Calls the callback for each error not yet seen below `root`, outermost first. */
+export function discover(root: Error, run: Run): void {
   const pending: Error[] = [root];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     if (run.nodes.has(next)) continue;
     const node = decide(next, run.redact);
     run.nodes.set(next, node);
-    fresh.push(next);
+    run.fresh.push(next);
+    // A replacement that is the error's own cause or member is an original of the call.
+    if (node.source !== next && childrenOf(next).includes(node.source)) {
+      pending.push(node.source);
+    }
     for (let i = node.children.length - 1; i >= 0; i -= 1) {
       pending.push(node.children[i] as Error);
     }
   }
-  return fresh;
 }
 
 function decide(error: Error, redact: Redact): Node {
@@ -146,59 +162,124 @@ function childrenOf(source: Error): Error[] {
   return children;
 }
 
-/** Marks the errors in `fresh` that a result must differ for. An error seen before is already final. */
-function settle(fresh: readonly Error[], run: Run): void {
+/**
+ * Marks the errors discovered since the last call that a result must differ
+ * for: those whose decision changes them, and every error that reaches one.
+ * An error seen before is already final, because everything below it was
+ * discovered with it.
+ */
+function settle(run: Run): void {
+  const fresh = run.fresh;
+  run.fresh = [];
+  const parents = new Map<Error, Error[]>();
+  const queue: Error[] = [];
   for (const error of fresh) {
-    if ((run.nodes.get(error) as Node).decided) run.changed.add(error);
+    const node = run.nodes.get(error) as Node;
+    if (node.decided) {
+      run.changed.add(error);
+      queue.push(error);
+    }
+    for (const child of node.children) {
+      const list = parents.get(child);
+      if (list) list.push(error);
+      else parents.set(child, [error]);
+    }
   }
-  let moved = true;
-  while (moved) {
-    moved = false;
-    for (const error of fresh) {
-      if (run.changed.has(error)) continue;
-      const node = run.nodes.get(error) as Node;
-      if (node.children.some((child) => run.changed.has(child))) {
-        run.changed.add(error);
-        moved = true;
-      }
+  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+    for (const parent of parents.get(next) ?? []) {
+      if (run.changed.has(parent)) continue;
+      run.changed.add(parent);
+      queue.push(parent);
     }
   }
 }
 
-function resultOf(error: Error, run: Run): Error {
-  const known = run.results.get(error);
-  if (known !== undefined) return known;
-  const node = run.nodes.get(error) as Node;
+/** One error being built, with the errors it waits for. */
+interface Frame {
+  readonly error: Error;
+  readonly node: Node;
+  /** The original whose result this error takes, when its replacement is another original of the call. */
+  readonly alias: Error | undefined;
+  readonly waits: readonly Error[];
+  next: number;
+}
+
+/**
+ * The result for `root`. Builds the copies below it before it, with a stack of
+ * frames and no recursion, so a chain of any depth is safe.
+ */
+function resultOf(root: Error, run: Run): Error {
+  const frames: Frame[] = [];
+  const enter = (error: Error): void => {
+    const known = run.results.get(error);
+    if (known !== undefined) return;
+    const node = run.nodes.get(error) as Node;
+    const alias =
+      node.source !== error &&
+      run.nodes.has(node.source) &&
+      !run.building.has(node.source)
+        ? node.source
+        : undefined;
+    if (alias === undefined && !needsCopy(node, run)) {
+      run.results.set(error, node.source);
+      return;
+    }
+    run.building.add(error);
+    frames.push({
+      error,
+      node,
+      alias,
+      waits: alias === undefined ? node.children : [alias],
+      next: 0,
+    });
+  };
+  enter(root);
+  for (let top = frames.at(-1); top !== undefined; top = frames.at(-1)) {
+    const wait = top.waits[top.next];
+    if (wait !== undefined) {
+      top.next += 1;
+      // An error still being built is an ancestor: the edge is dropped.
+      if (!run.results.has(wait) && !run.building.has(wait)) enter(wait);
+      continue;
+    }
+    frames.pop();
+    run.building.delete(top.error);
+    run.results.set(top.error, finish(top, run));
+  }
+  return run.results.get(root) as Error;
+}
+
+function needsCopy(node: Node, run: Run): boolean {
+  return (
+    (node.message !== undefined &&
+      node.message !== text(read(node.source, 'message'))) ||
+    node.children.some((child) => run.changed.has(child))
+  );
+}
+
+function finish(frame: Frame, run: Run): Error {
+  const { node } = frame;
+  if (frame.alias !== undefined) {
+    return run.results.get(frame.alias) ?? node.source;
+  }
   const sourceMessage = text(read(node.source, 'message'));
   const messageChanged =
     node.message !== undefined && node.message !== sourceMessage;
-  if (!messageChanged && !node.children.some((c) => run.changed.has(c))) {
-    run.results.set(error, node.source);
-    return node.source;
-  }
-  run.building.add(error);
-  const children = new Map<Error, Error>();
-  for (const child of node.children) {
-    if (!run.building.has(child)) children.set(child, resultOf(child, run));
-  }
-  run.building.delete(error);
   const cause = read(node.source, 'cause');
   const members = aggregateMembers(node.source);
-  const copy = copyOf(node.source, {
+  return copyOf(node.source, {
     message: node.message ?? sourceMessage,
     sourceMessage,
     messageChanged,
-    cause: isError(cause) ? children.get(cause) : undefined,
+    cause: isError(cause) ? run.results.get(cause) : undefined,
     members:
       members === undefined
         ? undefined
         : members
             .filter(isError)
-            .map((member) => children.get(member))
+            .map((member) => run.results.get(member))
             .filter((member): member is Error => member !== undefined),
   });
-  run.results.set(error, copy);
-  return copy;
 }
 
 function copyOf(
@@ -239,10 +320,11 @@ function copyOf(
 
 /**
  * The stack with the new message in its header. V8 writes the header when the
- * error is made, so it can name another class than `name` does. The old
- * message is found on the first line, the header before it is replaced, and
- * the rest is kept. When it is not there, only the call-site lines are kept,
- * because the other lines could hold the old message.
+ * error is made, so it can name another class than `name` does. The header is
+ * whatever comes before `: ` and the old message on the first line, and it is
+ * replaced. The old message must end the header: the next character is a line
+ * break or the end of the stack. When it is not found, only the call-site
+ * lines are kept, because the other lines could hold the old message.
  */
 function rebuiltStack(
   stack: string,
@@ -250,13 +332,26 @@ function rebuiltStack(
   oldMessage: string,
   message: string,
 ): string {
-  const at = oldMessage === '' ? -1 : stack.indexOf(oldMessage);
-  const rest =
-    at >= 0 && !stack.slice(0, at).includes('\n')
-      ? stack.slice(at + oldMessage.length)
-      : `\n${stack
-          .split('\n')
-          .filter((line) => /^\s+at /.test(line))
-          .join('\n')}`;
-  return `${name}: ${message}${rest}`;
+  const marker = `: ${oldMessage}`;
+  let rest: string | undefined;
+  if (oldMessage !== '') {
+    for (
+      let at = stack.indexOf(marker);
+      at >= 0 && !stack.slice(0, at).includes('\n');
+      at = stack.indexOf(marker, at + 1)
+    ) {
+      const end = at + marker.length;
+      if (end === stack.length || stack[end] === '\n') {
+        rest = stack.slice(end);
+        break;
+      }
+    }
+  }
+  const tail =
+    rest ??
+    `\n${stack
+      .split('\n')
+      .filter((line) => /^\s+at /.test(line))
+      .join('\n')}`;
+  return `${name}: ${message}${tail}`;
 }

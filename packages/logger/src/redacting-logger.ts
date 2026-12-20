@@ -3,7 +3,9 @@ import type { LogFields } from './logger.js';
 import { Logger } from './logger.js';
 import { isError } from './normalize-error.js';
 import {
+  discover,
   newRun,
+  prepareFields,
   type Redact,
   redactFields,
   redactFieldsWith,
@@ -40,6 +42,9 @@ export class RedactingLogger extends Adapter(Logger) {
   error(messageOrError: string | Error, fields?: LogFields): void {
     // One run, so the callback sees each original Error once for the whole call.
     const run = newRun(this.#redact);
+    // Decide every original, in the error and in the fields, before any result is built.
+    if (isError(messageOrError)) discover(messageOrError, run);
+    if (fields) prepareFields(fields, run);
     const subject = isError(messageOrError)
       ? redactWith(messageOrError, run)
       : messageOrError;

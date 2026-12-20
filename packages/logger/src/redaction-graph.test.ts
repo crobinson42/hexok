@@ -189,7 +189,121 @@ describe('redaction of a back-reference to a redacted ancestor', () => {
   });
 });
 
+describe('redaction of an error that replaces another original', () => {
+  const unwrap = (wrapper: Error): Redact => ({
+    error: (error) => {
+      if (error === wrapper) return wrapper.cause as Error;
+      return error.message.includes(SECRET) ? 'withheld' : undefined;
+    },
+  });
+
+  it('gives the original one result when it is logged and in the fields', () => {
+    const driver = new Error(`driver ${SECRET}`);
+    const wrapper = new Error('wrap', { cause: driver });
+    const sink = new RawSink();
+    new RedactingLogger({ sink, redact: unwrap(wrapper) }).error(wrapper, {
+      driver,
+    });
+    const { subject, fields } = sink.calls[0] ?? {};
+    expectNoSecret(subject);
+    expectNoSecret(fields?.driver);
+    expect(subject).toBe(fields?.driver);
+    expect((subject as Error).message).toBe('withheld');
+  });
+
+  it('gives the same result when the fields come first in the call', () => {
+    const driver = new Error(`driver ${SECRET}`);
+    const wrapper = new Error('wrap', { cause: driver });
+    const sink = new RawSink();
+    new RedactingLogger({ sink, redact: unwrap(wrapper) }).error(driver, {
+      wrapper,
+    });
+    const { subject, fields } = sink.calls[0] ?? {};
+    expectNoSecret(subject);
+    expectNoSecret(fields?.wrapper);
+    expect(fields?.wrapper).toBe(subject);
+  });
+
+  it('applies the policy to the cause that replaces its wrapper', () => {
+    const driver = new Error(`driver ${SECRET}`);
+    const wrapper = new Error('wrap', { cause: driver });
+    const safe = redactError(wrapper, unwrap(wrapper));
+    expectNoSecret(safe);
+    expect(safe.message).toBe('withheld');
+  });
+
+  it('leaves out the link when the replacement points back at the original', () => {
+    const driver = new Error(`driver ${SECRET}`);
+    const wrapper = new Error('wrap', { cause: driver });
+    driver.cause = wrapper;
+    const sink = new RawSink();
+    new RedactingLogger({ sink, redact: unwrap(wrapper) }).error(wrapper, {
+      driver,
+    });
+    const { subject, fields } = sink.calls[0] ?? {};
+    expectNoSecret(subject);
+    expectNoSecret(fields?.driver);
+  });
+
+  it('does not loop when two errors replace each other', () => {
+    const a = new Error('a');
+    const b = new Error('b');
+    const safe = redactError(a, {
+      error: (error) => (error === a ? b : a),
+    });
+    expect(safe).toBeInstanceOf(Error);
+  });
+});
+
+describe('redaction of a chain of any depth', () => {
+  it('builds a chain of 10,000 errors with the deepest one withheld', () => {
+    let error = new Error(`deepest ${SECRET}`);
+    for (let level = 0; level < 10_000; level += 1) {
+      error = new Error(`level ${level}`, { cause: error });
+    }
+    const safe = redactError(error, policy());
+    let depth = 0;
+    let last = safe;
+    while (last.cause instanceof Error) {
+      last = last.cause;
+      depth += 1;
+    }
+    expect(depth).toBe(10_000);
+    expect(last.message).toBe('withheld');
+    expect(reachableText(safe)).not.toContain(SECRET);
+  });
+
+  it('keeps the same object for a deep chain with nothing to redact', () => {
+    let error = new Error('deepest');
+    for (let level = 0; level < 10_000; level += 1) {
+      error = new Error(`level ${level}`, { cause: error });
+    }
+    expect(redactError(error, policy())).toBe(error);
+  });
+});
+
 describe('redaction of a rebuilt stack', () => {
+  it('replaces a header whose message is the name of the class', () => {
+    const safe = redactError(new Error('Error'), {
+      error: () => 'NEW',
+    });
+    expect(safe.stack).toMatch(/^Error: NEW\n\s+at /);
+    expect(safe.stack).not.toContain('NEW: Error');
+  });
+
+  it('replaces a header whose message is a prefix of the class name', () => {
+    const safe = redactError(new Error('E'), { error: () => 'NEW' });
+    expect(safe.stack).toMatch(/^Error: NEW\n\s+at /);
+    expect(safe.stack).not.toContain('NEWrror');
+  });
+
+  it('does not take a match that is only the start of a longer first line', () => {
+    const error = new Error('abc');
+    error.stack = `Error: abcdef ${SECRET}\n    at one (a.js:1:1)`;
+    const safe = redactError(error, { error: () => 'NEW' });
+    expect(safe.stack).toBe('Error: NEW\n    at one (a.js:1:1)');
+  });
+
   it('drops a call-site line that sits in the message', () => {
     const error = new Error(
       `first ${SECRET}\nsecond ${SECRET}\n    at fake (${SECRET}.js:1:1)`,

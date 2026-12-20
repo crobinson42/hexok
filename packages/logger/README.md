@@ -56,7 +56,7 @@ const logger = new RedactingLogger({ sink: new JsonLineLogger(), redact });
 
 - `undefined`, `null`, or the same `Error`, to keep it. Any other value that is not a string or an `Error` throws a `TypeError`.
 - A string, for the same error with that message. hexok builds the copy.
-- An `Error`, which replaces the original outright. hexok does not call the callback for it, and still walks its `cause` and `errors`.
+- An `Error`, which replaces the original outright. hexok does not call the callback for it, and still walks its `cause` and `errors`. When the replacement is another original of the same call, the original takes that error's own result. This is the case for a policy that unwraps an error to its `cause`, so the cause has one result wherever it appears. A link that would point back at the original is left out.
 
 A copy is a plain `Error`, or an `AggregateError` when the original is one. It has the original `name`, the new message, a stack whose header holds the new message above the original call sites, the redacted `cause` or `errors`, and the safe `code` of `normalizeError`. It has no other own property, and it is not an instance of a subclass. A replacement is returned as it is, with its own properties, unless its `cause` or `errors` needed redaction. hexok then copies it, and the copy keeps the safe `code` only. A cause or member that is not an `Error` is left out of a copy. An error returns as the same object when nothing reachable from it changed, through a cycle too. When any error in a cycle needs a copy, every error in the cycle is copied, and a copy never points at an original that a copy replaces. A link that would close a cycle of copies is left out, so a copy can have no `cause` where the original had one. The input is never changed. A throw from the callback reaches the caller of the log method.
 
@@ -70,4 +70,4 @@ An `Error` stays an `Error` after redaction, because the sinks normalize it and 
 
 hexok does not walk a class instance, a `Map`, or a `Date`. An `Error` inside one passes through as that value serializes it. It does not redact a string. A message logged as text, and a field that holds text, are the application's to keep clean. Log the error itself, so the policy can see it. There is no `text` callback.
 
-The cost grows with the number of errors in a call and the length of their `cause` chains, because the callback runs for each one, and a chain has no depth limit. `redactError(error, redact)` and `redactFields(fields, redact)` apply the same policy outside a logger, such as in a Sentry `beforeSend` hook.
+The cost grows with the number of errors in a call and the length of their `cause` chains, because the callback runs for each one, and a chain has no depth limit. hexok builds the copies without recursion, so a chain of any length is safe. `redactError(error, redact)` and `redactFields(fields, redact)` apply the same policy outside a logger, such as in a Sentry `beforeSend` hook.

@@ -1,5 +1,11 @@
 # hexok
 
+## 2.5.4
+
+### Patch Changes
+
+- [#98](https://github.com/crobinson42/hexok/pull/98) [`32a81a1`](https://github.com/crobinson42/hexok/commit/32a81a1c96bb2f1b90840f68f0310d3abb254c07) Thanks [@crobinson42](https://github.com/crobinson42)! - The package catalog in the agent docs names `@hexok/rate-limit` and `@hexok/rate-limit-redis`, and the skill's triggers include `rate-limit`.
+
 ## 2.5.3
 
 ### Patch Changes

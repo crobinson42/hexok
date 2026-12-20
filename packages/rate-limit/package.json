@@ -1,6 +1,6 @@
 {
   "name": "@hexok/rate-limit",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Rate limiter port and in-memory adapter for hexok.",
   "type": "module",
   "license": "MIT",

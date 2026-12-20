@@ -1,5 +1,11 @@
 # @hexok/queue
 
+## 2.1.1
+
+### Patch Changes
+
+- [#98](https://github.com/crobinson42/hexok/pull/98) [`7e4088a`](https://github.com/crobinson42/hexok/commit/7e4088a500ff1555f1d665c8eaa1a16af7af6f80) Thanks [@crobinson42](https://github.com/crobinson42)! - The `MemoryQueue` README and TSDoc say that a drain round runs each group's ready entries at the same time, up to `concurrency` per subscription, as Redis does, and that a test which expects a retried entry to settle calls `advance(ms)` past the retry delay, not `drain()`.
+
 ## 2.1.0
 
 ### Minor Changes

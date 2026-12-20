@@ -1342,6 +1342,36 @@ describe('EmailSubscribersHandler', () => {
     expect(logger.records[0]?.fields).toEqual({ subscriberId: 'sub-1' });
   });
 
+  it('logs a KeyConflict and moves on, so the queue does not retry it', async () => {
+    const subscribers = new InMemorySubscribers();
+    for (const id of ['sub-1', 'sub-2']) {
+      await subscribers.save(
+        SubscriberEntity.create({
+          id,
+          organizationId: demoOrganization.id,
+          email: `${id}@ex.com`,
+          channels: ['email'],
+        }),
+      );
+    }
+    const email = new RecordingEmail();
+    const logger = new MemoryLogger();
+    email.fail = EmailError.KeyConflict();
+    await expect(
+      withDelivery({
+        subscribers,
+        email,
+        sms: new RecordingSms(),
+        logger,
+      }).emailSubscribers.handle(published(true)),
+    ).resolves.toBeUndefined();
+    expect(email.sent.map((sent) => sent.to)).toEqual([['sub-2@ex.com']]);
+    expect(logger.records).toHaveLength(1);
+    expect(logger.records[0]?.error).toMatchObject({
+      name: 'email.KeyConflict',
+    });
+  });
+
   it('rethrows a transient mail failure and skips SMS', async () => {
     const subscribers = new InMemorySubscribers();
     await subscribers.save(

@@ -39,7 +39,7 @@ export class EmailSubscribersHandler extends EventHandler(
 
   /**
    * Email when this subscriber chose email. SMS when they chose SMS.
-   * A rejected email or any SMS error is logged. `Unavailable` and
+   * A rejected email, a `KeyConflict`, or any SMS error is logged. `Unavailable` and
    * `RateLimited` from mail still throw, so the queue retries.
    */
   async #send(

@@ -15,11 +15,17 @@ export interface QueueMessage<T> {
    * Stored with the entry, not in the process.
    */
   readonly deliveries: number;
+  /**
+   * How many `{ retryInMs }` replacements came before this entry.
+   * A publish has 0. A replacement has its parent's count plus 1. A crash or a `'retry'` does not change it, and `deliveries` still starts at 1.
+   * An adapter sets it on every message. It is optional so an adapter written before 2.1 still satisfies the type.
+   */
+  readonly retries?: number;
 }
 
 /**
  * Acknowledges the entry and publishes its replacement `retryInMs` from now, in one step.
- * The replacement carries `payload`, or the same payload when it is omitted, and starts at delivery 1.
+ * The replacement carries `payload`, or the same payload when it is omitted, and starts at delivery 1 with `retries` one higher than this entry's.
  * Only the consumer group that returned the result handles the replacement. Other groups on the topic do not see it again.
  */
 export interface QueueRetryIn<T> {

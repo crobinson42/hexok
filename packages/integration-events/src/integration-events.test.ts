@@ -1,11 +1,10 @@
 import {
-  Queue,
+  MemoryQueue,
   type QueueDisposition,
-  type QueueHandler,
   type QueuePublishOptions,
   type QueueSubscribeOptions,
 } from '@hexok/queue';
-import { Adapter, CodedError, EventHandler } from 'hexok';
+import { CodedError, EventHandler } from 'hexok';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Contract } from './contract.js';
@@ -58,10 +57,8 @@ type Delivery = {
   disposition: QueueDisposition | 'threw';
 };
 
-/** Every subscription of a topic receives each publish, once. */
-class MemoryQueue extends Adapter(Queue) {
-  readonly published: Array<{ topic: string; payload: unknown }> = [];
-  readonly deliveries: Delivery[] = [];
+/** A `MemoryQueue` that delivers inside `publish`, and records what these tests assert on. */
+class RecordingQueue extends MemoryQueue {
   readonly subscribed: Array<{
     topic: string;
     options: QueueSubscribeOptions<unknown>;
@@ -73,37 +70,32 @@ class MemoryQueue extends Adapter(Queue) {
   /** When set, `unsubscribe` rejects with it. */
   unsubscribeError: Error | undefined;
   #subscribeCalls = 0;
-  readonly #handlers = new Map<
-    string,
-    Array<{ group: string; handler: QueueHandler<unknown> }>
-  >();
 
-  /** Cannot delay, so it throws on `delayMs` and on a retry result, as the port requires. */
-  async publish(
+  /** One per handler call. A handler that threw is `'threw'`, and a retry result is `'retry'`. */
+  get deliveries(): Delivery[] {
+    return this.handoffs.map((handoff) => ({
+      topic: handoff.topic,
+      group: handoff.group,
+      disposition:
+        handoff.error !== undefined
+          ? 'threw'
+          : handoff.outcome === 'retryIn' || handoff.outcome === 'exhausted'
+            ? 'retry'
+            : handoff.outcome,
+    }));
+  }
+
+  override async publish(
     topic: string,
     payload: unknown,
     options: QueuePublishOptions = {},
   ): Promise<string> {
-    if (options.delayMs) throw new Error('memory queue: cannot delay');
-    this.published.push({ topic, payload });
-    const id = `${this.published.length}-0`;
-    for (const { group, handler } of this.#handlers.get(topic) ?? []) {
-      let returned: Awaited<ReturnType<QueueHandler<unknown>>>;
-      try {
-        returned = await handler({ id, topic, payload, deliveries: 1 });
-      } catch {
-        this.deliveries.push({ topic, group, disposition: 'threw' });
-        continue;
-      }
-      if (typeof returned === 'object') {
-        throw new Error('memory queue: cannot delay a retry');
-      }
-      this.deliveries.push({ topic, group, disposition: returned ?? 'ack' });
-    }
+    const id = await super.publish(topic, payload, options);
+    await this.drain();
     return id;
   }
 
-  async subscribe<T>(
+  override async subscribe<T>(
     topic: string,
     options: QueueSubscribeOptions<T>,
   ): Promise<void> {
@@ -111,39 +103,30 @@ class MemoryQueue extends Adapter(Queue) {
     if (this.#subscribeCalls === this.failSubscribeAt) {
       throw this.subscribeError;
     }
-    const subscriptions = this.#handlers.get(topic) ?? [];
-    subscriptions.push({
-      group: options.consumerGroup,
-      handler: options.handler as QueueHandler<unknown>,
-    });
-    this.#handlers.set(topic, subscriptions);
+    await super.subscribe(topic, options);
     this.subscribed.push({
       topic,
       options: options as QueueSubscribeOptions<unknown>,
     });
   }
 
-  async unsubscribe(
+  override async unsubscribe(
     topic: string,
     options: { readonly consumerGroup: string },
   ): Promise<void> {
     this.unsubscribed.push({ topic, consumerGroup: options.consumerGroup });
     if (this.unsubscribeError) throw this.unsubscribeError;
-    const subscriptions = this.#handlers.get(topic) ?? [];
-    this.#handlers.set(
-      topic,
-      subscriptions.filter((s) => s.group !== options.consumerGroup),
-    );
+    await super.unsubscribe(topic, options);
   }
 }
 
 const time = new Date('2026-11-05T12:00:00.000Z');
 
-let queue: MemoryQueue;
+let queue: RecordingQueue;
 let publisher: IntegrationPublisher<typeof Billing>;
 
 beforeEach(() => {
-  queue = new MemoryQueue();
+  queue = new RecordingQueue();
   publisher = new IntegrationPublisher(Billing, { queue });
 });
 
@@ -351,7 +334,7 @@ describe('IntegrationPublisher', () => {
       { id: 'evt_1', time },
     );
 
-    expect(queue.published).toEqual([
+    expect(queue.published).toMatchObject([
       {
         topic: 'billing.invoices',
         payload: expect.objectContaining({
@@ -687,7 +670,7 @@ describe('IntegrationSubscriber', () => {
         fields: {
           topic: 'billing.invoices',
           group: 'crm:sync-invoice',
-          id: '1-0',
+          id: '0-0',
         },
       },
     ]);
@@ -695,7 +678,7 @@ describe('IntegrationSubscriber', () => {
       {
         source: 'integration-events',
         operation: 'deliver',
-        subject: 'billing.invoices:1-0',
+        subject: 'billing.invoices:0-0',
         payload: { hello: 'world' },
         error: {
           name: 'Error',

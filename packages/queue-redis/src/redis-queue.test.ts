@@ -1150,9 +1150,45 @@ describe('RedisQueue commands', () => {
       expect(commands.calls.some((call) => call[0] === 'xack')).toBe(false);
       expect(logs.calls[0]).toEqual([
         'error',
-        new Error('bad decode'),
+        new Error('queue: decode failed', { cause: new Error('bad decode') }),
         { adapter: 'queue', topic: 'jobs', group: 'billing', id: '6-1' },
       ]);
+      await queue.stop();
+    });
+
+    it('logs a thrown value that is not an Error as the cause', async () => {
+      const issues = [{ message: 'Expected a string', path: ['code'] }];
+      const { queue, logs, doorbell } = await decoding({
+        decode: () => {
+          throw issues;
+        },
+      });
+      deliver(doorbell, entry());
+      await vi.waitFor(() => {
+        expect(logs.calls).toHaveLength(1);
+      });
+
+      const logged = logs.calls[0]?.[1] as Error;
+      expect(logged.message).toBe('queue: decode failed');
+      expect(logged.cause).toBe(issues);
+      await queue.stop();
+    });
+
+    it('leaves the cause out of a sensitive entry, which can quote the payload', async () => {
+      const { queue, logs, doorbell } = await decoding({
+        decode: () => {
+          throw new Error('bad decode: code=SECRET-4821');
+        },
+      });
+      deliver(doorbell, entry('sensitive', '1'));
+      await vi.waitFor(() => {
+        expect(logs.calls).toHaveLength(1);
+      });
+
+      const logged = logs.calls[0]?.[1] as Error;
+      expect(logged.message).toBe('queue: decode failed');
+      expect(logged.cause).toBeUndefined();
+      expect(textOf(logs.calls)).not.toContain('SECRET-4821');
       await queue.stop();
     });
 

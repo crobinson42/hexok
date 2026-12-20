@@ -80,7 +80,7 @@ A handler may return `{ retryInMs, payload? }`. One script adds the replacement 
 
 - The replacement goes only to the group that returned the result. It carries a `group` field, and every other group on the topic acks it without calling its handler or counting a delivery.
 - The replacement carries `payload`, or the entry's own payload when it is omitted. It keeps the entry's `sensitive` flag. It is a new entry, so its delivery count starts at 1, and `maxDeliveries` does not count across it.
-- `message.retries` counts the replacements before an entry. A publish has 0, and a replacement has its parent's count plus 1. The queue writes the count in the member's id as `<uuid>.<retries>`, and the promote script writes it to the entry as a `retries` field. An entry with 0 retries has no field, so it is byte for byte what 4.0 wrote. A missing or invalid field reads as 0. A crash or `'retry'` does not change it, and a republish from quarantine starts at 0. There is no `maxRetries`. A handler that retries with `{ retryInMs }` stops when it reads `message.retries` at its own limit and returns `'ack'` or `'drop'`.
+- `message.retries` counts the replacements before an entry. A publish has 0, and a replacement has its parent's count plus 1. The queue writes the count in the member's id as `<uuid>.<retries>`, and the promote script writes it to the entry as a `retries` field. An entry with 0 retries has no field, so it is byte for byte what 4.1 wrote. A missing or invalid field reads as 0. A crash or `'retry'` does not change it, and a republish from quarantine starts at 0. There is no `maxRetries`. A handler that retries with `{ retryInMs }` stops when it reads `message.retries` at its own limit and returns `'ack'` or `'drop'`.
 - When the entry is no longer pending, such as when another consumer acked it, the script adds nothing.
 - A `retryInMs` that is not a finite number, zero or more, or a `payload` that fails to encode, counts as a handler throw and follows `onError`.
 - Once `stop()` or `unsubscribe()` stops waiting, a handler that returns a retry result runs no script. Its entry stays pending for another consumer.
@@ -302,6 +302,7 @@ In quarantine, errors, and logs:
 - A failed `ZADD` for a delayed publish, and a failed retry script, are scrubbed the same way for every entry, sensitive or not, before they are thrown or logged.
 - A failed `XADD` for a message that is not sensitive rejects with the Redis error. It keeps `command.name`.
 - An error from one of the queue's own Redis commands holds no command arguments, whether the queue throws or logs it and whether the entry is sensitive or not. Where the error keeps `command`, its `args` are redacted. Arguments that Redis quotes are cut from the message.
+- A decode failure of an entry that is not sensitive logs `queue: decode failed` with what `decode` threw as `cause`, so a thrown value that is not an `Error` stays visible.
 - A sensitive entry that fails to decode parks no `raw`. Its log says only `queue: decode failed`. At the ceiling it parks `{ reason: 'decode-failed', sensitive: true }`.
 - An error the handler throws is logged as thrown.
 
@@ -325,11 +326,11 @@ The report lists what was trimmed, removed, destroyed, and deleted. `trimmed` li
 
 `stop()` interrupts `maintain()`, which then rejects with the `LifecycleError` code.
 
-## Upgrade to 4.1
+## Upgrade to 4.2
 
 1. `message.retries` is new. Nothing needs to change. `RedisQueue` sets it on every message.
 2. If you pass `decode`, a decode failure used to ack the entry and park it. It now follows `onError` and `maxDeliveries`, like a handler throw. A `decode` that throws on bad input retries it until the ceiling, then parks it. Set `onError: 'drop'` to ack on the first failure. The default `decode` is unchanged.
-3. Deploy processes in any order. A 4.0 process promotes a retry replacement without its `retries` field, so the count restarts at 0 for that entry. Nothing is lost. Until the last 4.0 process that subscribes to a topic is gone, a count can be lower than the real one.
+3. Deploy processes in any order. A 4.1 or earlier process promotes a retry replacement without its `retries` field, so the count restarts at 0 for that entry. Nothing is lost. Until the last 4.1 or earlier process that subscribes to a topic is gone, a count can be lower than the real one.
 
 ## Upgrade from 3.x
 

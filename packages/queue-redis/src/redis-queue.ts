@@ -1152,7 +1152,7 @@ export class RedisQueue extends Adapter(Queue) {
     const decoded = this.#tryDecode(raw);
     if (!decoded.ok && !this.#customDecode) {
       // The default decode cannot succeed on a later delivery. It parks and acknowledges at once.
-      this.#logDecodeFailure(sub, id, fields, decoded.error);
+      this.#logDecodeFailure(sub, id, this.#decodeError(fields, decoded.error));
       await this.#parkDeliver(sub, id, {
         payload: this.#decodeParked(fields, raw),
         error: parkedError(this.#decodeError(fields, decoded.error)),
@@ -1315,7 +1315,14 @@ export class RedisQueue extends Adapter(Queue) {
     raw: string,
     error: unknown,
   ): Promise<void> {
-    this.#logDecodeFailure(sub, id, fields, error);
+    // The cause keeps a thrown value that is not an Error, such as an issues array. A sensitive entry gets none, since it can quote the payload.
+    this.#logDecodeFailure(
+      sub,
+      id,
+      fieldOf(fields, 'sensitive') === '1'
+        ? new Error('queue: decode failed')
+        : new Error('queue: decode failed', { cause: error }),
+    );
     if (
       sub.onError === 'retry' &&
       retryExhausted(deliveries, sub.maxDeliveries)
@@ -1351,13 +1358,8 @@ export class RedisQueue extends Adapter(Queue) {
     return error;
   }
 
-  #logDecodeFailure(
-    sub: Subscription,
-    id: string,
-    fields: string[],
-    error: unknown,
-  ): void {
-    this.#logger.error(this.#decodeError(fields, error), {
+  #logDecodeFailure(sub: Subscription, id: string, logged: Error): void {
+    this.#logger.error(logged, {
       adapter: ADAPTER,
       topic: sub.topic,
       group: sub.group,

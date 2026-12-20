@@ -19,7 +19,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@hexok/queue": "^2.0.0"
+    "@hexok/queue": "^2.1.0"
   },
   "peerDependencies": {
     "vitest": "^5"

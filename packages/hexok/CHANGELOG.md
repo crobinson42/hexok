@@ -1,5 +1,11 @@
 # hexok
 
+## 2.5.3
+
+### Patch Changes
+
+- [#96](https://github.com/crobinson42/hexok/pull/96) [`394c497`](https://github.com/crobinson42/hexok/commit/394c497bf458b5fe7a27fe1c70934b66d9c30965) Thanks [@crobinson42](https://github.com/crobinson42)! - The logger row in the package catalog describes `RedactingLogger` and `SentryLogsLogger`, and the queue row names `MemoryQueue`.
+
 ## 2.5.2
 
 ### Patch Changes

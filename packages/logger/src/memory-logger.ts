@@ -2,7 +2,11 @@ import { Adapter } from 'hexok';
 import { mergeFields, normalizeFields } from './fields.js';
 import { allows, type LogLevel } from './level.js';
 import { type LogFields, Logger } from './logger.js';
-import { type NormalizedError, normalizeError } from './normalize-error.js';
+import {
+  isError,
+  type NormalizedError,
+  normalizeError,
+} from './normalize-error.js';
 
 export interface MemoryRecord {
   readonly time: string;
@@ -43,7 +47,7 @@ export class MemoryLogger extends Adapter(Logger) {
   }
 
   error(messageOrError: string | Error, fields?: LogFields): void {
-    if (messageOrError instanceof Error) {
+    if (isError(messageOrError)) {
       this.#emit(
         'error',
         messageOrError.message,

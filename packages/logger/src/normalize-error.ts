@@ -48,8 +48,8 @@ function normalize(
   ancestors: Set<Error>,
 ): NormalizedError {
   const normalized: NormalizedError = {
-    name: text(error.name),
-    message: text(error.message),
+    name: text(read(error, 'name')),
+    message: text(read(error, 'message')),
   };
   const stack = read(error, 'stack');
   if (typeof stack === 'string') {

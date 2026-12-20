@@ -313,7 +313,7 @@ The queue cleans itself, so no topic needs `maintain()`. Use it to remove abando
 - `dryRun` defaults to true and does not write. The report lists what a real run would do.
 - `retentionMs` trims each stream in the run to that age, finished or not. It trims past unfinished entries, so it breaks the topic's `keepUnfinishedFor` promise. Unset, `maintain()` does not trim.
 - `idleConsumerMs` removes `hexok:` consumers idle that long that own no pending entries. A consumer of another client is never removed. A subscribed queue already removes those idle for an hour on its own topics.
-- `dropIdleGroups` destroys a group only when it has no consumers, no pending entries, no entry after its last-delivered id, and a last-delivered id older than `idleMs`. A group whose workers are down keeps its unread backlog, and the report lists it in `skipped` with the reason `unread-entries` and its `group`, in a dry run too. A group that never delivered is skipped with `never-delivered` and its `group`. That drops the cursor.
+- `dropIdleGroups` destroys a group only when it has no consumers, no pending entries, no entry after its last-delivered id, and a last-delivered id older than `idleMs`. Destroying it drops the cursor. A group whose workers are down keeps its unread backlog, and the report lists it in `skipped` with the reason `unread-entries` and its `group`, in a dry run too. A group that never delivered is skipped with `never-delivered` and its `group`.
 - `dropIdleStreams` deletes a key only when it has no groups and its last id is older than `idleMs`.
 - `0-0` is never treated as old.
 - `topics` limits the run to those topics instead of a scan.

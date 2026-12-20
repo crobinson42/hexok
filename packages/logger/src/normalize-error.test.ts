@@ -147,4 +147,39 @@ describe('normalizeError details', () => {
     Object.assign(bare, { message: Object.create(null) });
     expect(typeof normalizeError(bare)?.message).toBe('string');
   });
+
+  it('does not throw when a property getter throws', () => {
+    const boom = () => {
+      throw new Error('getter');
+    };
+    for (const key of ['name', 'message', 'code', 'cause', 'stack']) {
+      const error = new Error('x');
+      Object.defineProperty(error, key, { get: boom });
+      const normalized = normalizeError(error);
+      expect(normalized).toBeDefined();
+      expect(typeof normalized?.name).toBe('string');
+      expect(typeof normalized?.message).toBe('string');
+      if (key === 'code' || key === 'cause' || key === 'stack') {
+        expect(normalized).not.toHaveProperty(key);
+      }
+    }
+    const aggregate = new AggregateError([new Error('m')], 'many');
+    Object.defineProperty(aggregate, 'errors', { get: boom });
+    expect(normalizeError(aggregate)).not.toHaveProperty('errors');
+  });
+
+  it('drops a code, cause, and stack whose getter throws, and keeps the rest', () => {
+    const error = new Error('kept');
+    Object.defineProperty(error, 'code', {
+      get() {
+        throw new Error('getter');
+      },
+    });
+    Object.defineProperty(error, 'stack', {
+      get() {
+        throw new Error('lazy stack');
+      },
+    });
+    expect(normalizeError(error)).toEqual({ name: 'Error', message: 'kept' });
+  });
 });

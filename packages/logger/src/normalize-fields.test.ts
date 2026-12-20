@@ -231,4 +231,52 @@ describe('error fields', () => {
     expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
     expect(Object.keys(copy)).toEqual(['__proto__', 'e']);
   });
+
+  it('ConsoleLogger and JsonLineLogger log error(err) for an error from another realm', () => {
+    const [consoleLine] = capture('error', () =>
+      new ConsoleLogger().error(foreign()),
+    );
+    expect(consoleLine).toContain('"message":"elsewhere"');
+    const [jsonLine] = capture('error', () =>
+      new JsonLineLogger().error(foreign()),
+    );
+    expect(JSON.parse(jsonLine ?? '').error).toMatchObject({
+      name: 'Error',
+      message: 'elsewhere',
+    });
+  });
+
+  it('MemoryLogger records error(err) for an error from another realm', () => {
+    const logger = new MemoryLogger();
+    logger.error(foreign(), { id: '1' });
+    expect(logger.records[0]?.message).toBe('elsewhere');
+    expect(logger.records[0]?.error).toMatchObject({
+      name: 'Error',
+      message: 'elsewhere',
+    });
+  });
+
+  it('returns a container with a NaN as it is', () => {
+    const numbers = { value: Number.NaN, list: [Number.NaN, 0] };
+    const logger = new MemoryLogger();
+    logger.info('x', { numbers });
+    expect(logger.records[0]?.fields.numbers).toBe(numbers);
+  });
+
+  it('finds a cycle through a nested container and a shared child', () => {
+    const child: Record<string, unknown> = { name: 'child' };
+    const parent: Record<string, unknown> = { child, again: child };
+    child.parent = parent;
+    const [line] = capture('log', () =>
+      new JsonLineLogger().info('x', { parent }),
+    );
+    expect(JSON.parse(line ?? '').parent).toEqual({
+      child: { name: 'child', parent: '[Circular]' },
+      again: { name: 'child', parent: '[Circular]' },
+    });
+  });
 });
+
+function foreign(): Error {
+  return runInNewContext('new Error("elsewhere")') as Error;
+}

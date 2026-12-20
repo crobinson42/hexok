@@ -1,6 +1,6 @@
 {
   "name": "@hexok/email-resend",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Resend adapter for the hexok EmailSender port.",
   "type": "module",
   "license": "MIT",
@@ -44,7 +44,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@hexok/email": "^0.3.2",
+    "@hexok/email": "^0.4.0",
     "hexok": "^2.2.3",
     "p-retry": "^9.0.0"
   },

@@ -1,5 +1,16 @@
 # @hexok/email-mailgun
 
+## 2.0.0
+
+### Major Changes
+
+- [#91](https://github.com/crobinson42/hexok/pull/91) [`d5bdab2`](https://github.com/crobinson42/hexok/commit/d5bdab2fdae18e535353f35c0ce31b3e251943b4) Thanks [@crobinson42](https://github.com/crobinson42)! - The `@hexok/email` range is now `^0.4.0`, because `@hexok/email` 0.4.0 adds `EmailError.KeyConflict` and a 0.x minor is outside the old `^0.3` range. The adapter does not change. Mailgun does not dedupe on an idempotency key, so it never throws `KeyConflict`. Upgrade `@hexok/email-mailgun` together with `@hexok/email` 0.4.0.
+
+### Patch Changes
+
+- Updated dependencies [[`f4b8e09`](https://github.com/crobinson42/hexok/commit/f4b8e092268bc443a7548c4046b3966f104e4730)]:
+  - @hexok/email@0.4.0
+
 ## 1.1.0
 
 ### Minor Changes

@@ -255,6 +255,65 @@ describe('redaction of an error that replaces another original', () => {
   });
 });
 
+describe('redaction of a replacement that is an ancestor being built', () => {
+  it('leaves out the link when the cause is replaced by its parent', () => {
+    const b = new Error(`B ${SECRET}`);
+    const a = new Error(`A ${SECRET}`, { cause: b });
+    const safe = redactError(a, {
+      error: (error) => (error === a ? 'w' : a),
+    });
+    expectNoSecret(safe);
+    expect(safe.message).toBe('w');
+    expect(safe.cause).toBeUndefined();
+  });
+
+  it('leaves out the link when a cause two levels down is replaced by the grandparent', () => {
+    const c = new Error(`C ${SECRET}`);
+    const b = new Error('B', { cause: c });
+    const a = new Error(`A ${SECRET}`, { cause: b });
+    const safe = redactError(a, {
+      error: (error) => {
+        if (error === a) return 'w';
+        return error === c ? a : undefined;
+      },
+    });
+    expectNoSecret(safe);
+    expect((safe.cause as Error).message).toBe('B');
+    expect((safe.cause as Error).cause).toBeUndefined();
+  });
+
+  it('writes no secret when two errors in a cycle replace each other', () => {
+    const a = new Error(`A ${SECRET}`);
+    const b = new Error(`B ${SECRET}`, { cause: a });
+    a.cause = b;
+    const calls: string[] = [];
+    const safe = redactError(a, {
+      error: (error) => {
+        calls.push(error.message);
+        return error === a ? b : a;
+      },
+    });
+    expectNoSecret(safe);
+    expect(safe.message).toBe('[Circular]');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('writes no secret when two members of an AggregateError replace each other', () => {
+    const a = new Error(`A ${SECRET}`);
+    const b = new Error(`B ${SECRET}`);
+    a.cause = b;
+    b.cause = a;
+    const aggregate = new AggregateError([a, b], 'many');
+    const safe = redactError(aggregate, {
+      error: (error) => {
+        if (error === a) return b;
+        return error === b ? a : undefined;
+      },
+    });
+    expectNoSecret(safe);
+  });
+});
+
 describe('redaction of a chain of any depth', () => {
   it('builds a chain of 10,000 errors with the deepest one withheld', () => {
     let error = new Error(`deepest ${SECRET}`);

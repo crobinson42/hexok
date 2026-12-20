@@ -214,12 +214,10 @@ function resultOf(root: Error, run: Run): Error {
     const known = run.results.get(error);
     if (known !== undefined) return;
     const node = run.nodes.get(error) as Node;
-    const alias =
-      node.source !== error &&
-      run.nodes.has(node.source) &&
-      !run.building.has(node.source)
-        ? node.source
-        : undefined;
+    const original = node.source !== error && run.nodes.has(node.source);
+    // Replaced by an ancestor that is being built: the link is dropped, as a cycle is.
+    if (original && run.building.has(node.source)) return;
+    const alias = original ? node.source : undefined;
     if (alias === undefined && !needsCopy(node, run)) {
       run.results.set(error, node.source);
       return;
@@ -260,7 +258,7 @@ function needsCopy(node: Node, run: Run): boolean {
 function finish(frame: Frame, run: Run): Error {
   const { node } = frame;
   if (frame.alias !== undefined) {
-    return run.results.get(frame.alias) ?? node.source;
+    return run.results.get(frame.alias) ?? circularCopy(node.source);
   }
   const sourceMessage = text(read(node.source, 'message'));
   const messageChanged =
@@ -279,6 +277,21 @@ function finish(frame: Frame, run: Run): Error {
             .filter(isError)
             .map((member) => run.results.get(member))
             .filter((member): member is Error => member !== undefined),
+  });
+}
+
+/**
+ * The result for an error whose replacement resolves back to it. Nothing of
+ * the replacement is kept but its name and safe code, because its message
+ * could hold what the policy meant to withhold.
+ */
+function circularCopy(source: Error): Error {
+  return copyOf(source, {
+    message: '[Circular]',
+    sourceMessage: text(read(source, 'message')),
+    messageChanged: true,
+    cause: undefined,
+    members: aggregateMembers(source) === undefined ? undefined : [],
   });
 }
 

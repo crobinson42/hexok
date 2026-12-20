@@ -23,7 +23,7 @@ import type { DomainEvents } from '#data/events/domain-events.js';
 import { PostPublishedEvent } from '#data/events/post-published.js';
 import { PostUnpublishedEvent } from '#data/events/post-unpublished.js';
 import { SubscriberJoinedEvent } from '#data/events/subscriber-joined.js';
-import type { Caller } from '#data/schemas/caller.js';
+import { callerSchema } from '#data/schemas/caller.js';
 import { composeAuth } from '#features/auth/compose.js';
 import type { SessionJwt } from '#features/auth/ports/session-jwt.js';
 import { composeOrganizations } from '#features/organizations/compose.js';
@@ -253,7 +253,8 @@ async function expectDomainCode(
  */
 function signedSessions(): SessionJwt {
   return new JwtSessions({
-    store: new MemorySessionStore<Caller>({
+    store: new MemorySessionStore({
+      identity: callerSchema,
       idleSeconds: 60,
       absoluteSeconds: 600,
     }),

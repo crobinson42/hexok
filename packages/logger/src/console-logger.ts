@@ -1,8 +1,12 @@
 import { Adapter } from 'hexok';
-import { mergeFields } from './fields.js';
+import { mergeFields, normalizeFields } from './fields.js';
 import { allows, type LogLevel } from './level.js';
 import { type LogFields, Logger } from './logger.js';
-import { type NormalizedError, normalizeError } from './normalize-error.js';
+import {
+  isError,
+  type NormalizedError,
+  normalizeError,
+} from './normalize-error.js';
 
 export class ConsoleLogger extends Adapter(Logger) {
   readonly #minLevel: LogLevel;
@@ -11,7 +15,7 @@ export class ConsoleLogger extends Adapter(Logger) {
   constructor(config?: { minLevel?: LogLevel; bindings?: LogFields }) {
     super();
     this.#minLevel = config?.minLevel ?? 'info';
-    this.#bindings = config?.bindings ?? {};
+    this.#bindings = normalizeFields(config?.bindings ?? {});
   }
 
   debug(message: string, fields?: LogFields): void {
@@ -27,7 +31,7 @@ export class ConsoleLogger extends Adapter(Logger) {
   }
 
   error(messageOrError: string | Error, fields?: LogFields): void {
-    if (messageOrError instanceof Error) {
+    if (isError(messageOrError)) {
       this.#write(
         'error',
         messageOrError.message,
@@ -56,7 +60,10 @@ export class ConsoleLogger extends Adapter(Logger) {
   ): void {
     if (!allows(level, this.#minLevel)) return;
     const time = new Date().toISOString();
-    const rest: LogFields = mergeFields(this.#bindings, fields);
+    const rest: LogFields = mergeFields(
+      this.#bindings,
+      fields && normalizeFields(fields),
+    );
     if (error) rest.error = error;
     const suffix =
       Object.keys(rest).length > 0 ? ` ${JSON.stringify(rest)}` : '';

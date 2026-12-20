@@ -31,6 +31,7 @@ export type RedisQueueMaintainSkipReason =
   | 'xinfo-failed'
   | 'never-delivered'
   | 'never-written'
+  | 'unread-entries'
   | 'empty-topic';
 
 export interface RedisQueueMaintainReport {
@@ -58,9 +59,11 @@ export interface RedisQueueMaintainReport {
     readonly pending: number;
     readonly reason: RedisQueueStuckReason;
   }[];
+  /** `group` names the group for a reason that belongs to one: `never-delivered` and `unread-entries`. */
   readonly skipped: readonly {
     readonly key: string;
     readonly reason: RedisQueueMaintainSkipReason;
+    readonly group?: string;
   }[];
 }
 
@@ -381,8 +384,29 @@ async function processGroup(
   if (!drop || remaining > 0 || group.pending > 0) return false;
   if (!isOlderThan(group.lastDeliveredId, drop.idleMs, now)) {
     if (streamIdTime(group.lastDeliveredId) === undefined) {
-      report.skipped.push({ key, reason: 'never-delivered' });
+      report.skipped.push({
+        key,
+        reason: 'never-delivered',
+        group: group.name,
+      });
     }
+    return false;
+  }
+  // A group whose workers are down has no consumers and nothing pending, but its backlog is still unread.
+  try {
+    const unread = await input.run((commands) =>
+      commands.xrange(key, `(${group.lastDeliveredId}`, '+', 'COUNT', 1),
+    );
+    if (unread.length > 0) {
+      report.skipped.push({ key, reason: 'unread-entries', group: group.name });
+      return false;
+    }
+  } catch (error) {
+    throwIfStopped(error);
+    input.logger.error(
+      error instanceof Error ? error : new Error('queue: XRANGE failed'),
+      { ...COMMANDS, topic, group: group.name },
+    );
     return false;
   }
   if (!report.dryRun) {
@@ -392,6 +416,15 @@ async function processGroup(
       );
       // It gained a consumer or a pending entry after XINFO, so it stays and still counts as a group of the stream.
       if (destroyed === 'kept') return false;
+      // An entry arrived after the XRANGE above.
+      if (destroyed === 'unread') {
+        report.skipped.push({
+          key,
+          reason: 'unread-entries',
+          group: group.name,
+        });
+        return false;
+      }
       // Another run removed it first. It no longer counts, and this run does not report it.
       if (destroyed === 'gone') return true;
     } catch (error) {

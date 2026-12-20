@@ -1,11 +1,14 @@
+import { MemoryLogger } from '@hexok/logger';
+import { MemoryQuarantine } from '@hexok/quarantine';
 import type {
   QueueHandler,
+  QueueMaxDeliveries,
   QueueMessage,
   QueuePublishOptions,
   QueueSubscribeOptions,
 } from '@hexok/queue';
 import { Queue } from '@hexok/queue';
-import { Adapter, EventHandler } from 'hexok';
+import { Adapter, CodedError, EventHandler } from 'hexok';
 import { describe, expect, it } from 'vitest';
 import { PostPublishedEvent } from '#data/events/post-published.js';
 import { subscribeHandler } from './subscribe-handler.js';
@@ -80,13 +83,19 @@ class MemoryQueue extends Adapter(Queue) {
   }
 }
 
+function deps(maxDeliveries: QueueMaxDeliveries = 20) {
+  return {
+    maxDeliveries,
+    quarantine: new MemoryQuarantine(),
+    logger: new MemoryLogger(),
+  };
+}
+
 describe('subscribeHandler', () => {
   it('subscribes the event token and defaults the group to the handler token', async () => {
     const queue = new MemoryQueue();
     const handler = new CountingHandler();
-    const subscription = await subscribeHandler(queue, handler, {
-      maxDeliveries: 20,
-    });
+    const subscription = await subscribeHandler(queue, handler, deps());
     expect(subscription).toEqual({
       topic: 'posts.published',
       group: 'count.published',
@@ -102,9 +111,11 @@ describe('subscribeHandler', () => {
 
   it('uses a static group when the handler class sets one', async () => {
     const queue = new MemoryQueue();
-    const subscription = await subscribeHandler(queue, new GroupedHandler(), {
-      maxDeliveries: 'unlimited',
-    });
+    const subscription = await subscribeHandler(
+      queue,
+      new GroupedHandler(),
+      deps('unlimited'),
+    );
     expect(subscription.group).toBe('shared');
   });
 });
@@ -113,23 +124,88 @@ describe('deliver', () => {
   it('acks a valid payload and calls handle', async () => {
     const queue = new MemoryQueue();
     const handler = new CountingHandler();
-    await subscribeHandler(queue, handler, { maxDeliveries: 20 });
+    const options = deps();
+    await subscribeHandler(queue, handler, options);
     await expect(deliver(queue, payload)).resolves.toBe('ack');
     expect(handler.calls).toBe(1);
+    await expect(options.quarantine.list()).resolves.toEqual([]);
   });
 
-  it('drops a payload the event schema rejects', async () => {
+  it('parks a payload the event schema rejects and drops it', async () => {
     const queue = new MemoryQueue();
     const handler = new CountingHandler();
-    await subscribeHandler(queue, handler, { maxDeliveries: 20 });
+    const options = deps();
+    await subscribeHandler(queue, handler, options);
     await expect(deliver(queue, { postId: 1 })).resolves.toBe('drop');
     expect(handler.calls).toBe(0);
+    const parked = await options.quarantine.list();
+    expect(parked).toEqual([
+      expect.objectContaining({
+        source: 'domain-events',
+        operation: 'deliver',
+        subject: 'posts.published:1',
+        payload: { postId: 1 },
+        error: expect.objectContaining({ code: 'VALIDATION' }),
+        attempts: 1,
+        context: { group: 'count.published' },
+        status: 'open',
+      }),
+    ]);
+    expect(options.logger.records).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        fields: {
+          topic: 'posts.published',
+          group: 'count.published',
+          id: '1',
+        },
+      }),
+    ]);
+  });
+
+  it('parks any error that parse throws, not only a schema rejection', async () => {
+    class StrictEvent extends PostPublishedEvent {
+      static override parse(): never {
+        throw new CodedError({ code: 'UNSUPPORTED', message: 'no way' });
+      }
+    }
+    class StrictHandler extends EventHandler('strict.published', StrictEvent) {
+      handle(): void {}
+    }
+    const queue = new MemoryQueue();
+    const options = deps();
+    await subscribeHandler(queue, new StrictHandler(), options);
+    await expect(deliver(queue, payload)).resolves.toBe('drop');
+    expect(await options.quarantine.list()).toEqual([
+      expect.objectContaining({
+        error: { name: 'CodedError', message: 'no way', code: 'UNSUPPORTED' },
+      }),
+    ]);
+  });
+
+  it('throws when the park fails, so the queue delivers the payload again', async () => {
+    const queue = new MemoryQueue();
+    const options = deps();
+    const failing = {
+      park: async () => {
+        throw new Error('quarantine is down');
+      },
+    };
+    await subscribeHandler(queue, new CountingHandler(), {
+      ...options,
+      quarantine: failing,
+    });
+    await expect(deliver(queue, { postId: 1 })).rejects.toThrow(
+      'quarantine is down',
+    );
   });
 
   it('lets a handler throw so the queue can retry', async () => {
     const queue = new MemoryQueue();
-    await subscribeHandler(queue, new ThrowingHandler(), { maxDeliveries: 20 });
+    const options = deps();
+    await subscribeHandler(queue, new ThrowingHandler(), options);
     await expect(deliver(queue, payload)).rejects.toThrow('handler failed');
+    await expect(options.quarantine.list()).resolves.toEqual([]);
   });
 });
 

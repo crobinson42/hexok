@@ -141,7 +141,8 @@ const result = await webhooks.sendTest({ endpoint, event: new ReportSubmitted(sa
 ```
 
 - `checkUrl` runs the sender's URL check: the scheme, then every address the host resolves to. It throws `WebhookError.UnsafeUrl` with `data.reason` of `invalid`, `scheme`, `blocked`, or `unresolved`. The sender checks again at connect time, so a host that later resolves to a private address still fails.
-- `generateSecret` returns `whsec_` and 32 random bytes in base64.
+- `generateSecret` returns `whsec_` and 32 random bytes in base64. The Standard Webhooks spec recommends a key length of 24 to 64 bytes.
+- The package does not enforce a key length. Node decodes base64 leniently, so a mangled secret, such as one cut short or pasted with stray characters, decodes to a shorter key and does not fail. A secret that decodes to no key is the only one refused. A send with no usable secret returns `cancelled`, so a minimum would stop sends to endpoints that work today. A third-party sender can also use a short key, and `verify` must still check its signatures. Check the decoded length of every secret your application accepts or stores, and reject one outside 24 to 64 bytes when you control the sender.
 - `sendTest` sends the event once, now, to the endpoint passed in, with the same checks. It uses no queue, no retries, and no hooks, and resolves the `WebhookResult`. Its `webhook-id` is random, so a receiver never dedupes a test against a real event. An endpoint with no secrets, or only secrets that decode to an empty key, is not sent to, and the result is `cancelled`.
 
 ## Guarantees

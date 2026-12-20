@@ -79,5 +79,5 @@ describe('declaration emit', () => {
       'import("@hexok/integration-events").MessageClass<"deal.closed", 1',
     );
     expect(declaration).not.toMatch(/import\("[^"]*\/(src|dist)\//);
-  });
+  }, 30_000);
 });

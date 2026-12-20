@@ -615,18 +615,52 @@ describe('ResendEmailSender', () => {
     });
   });
 
-  it('rejects a key reused with another payload and says why', async () => {
-    const sender = new ResendEmailSender({
-      client: failing(409, 'invalid_idempotent_request'),
-      retry: noWait,
-    });
-    for (const message of [base, secret]) {
-      await expect(sender.send(message)).rejects.toMatchObject({
-        code: 'Rejected',
-        message:
-          'Email idempotency key was already used with a different payload',
+  it('throws KeyConflict, not Rejected, for a key reused with another payload', async () => {
+    const parks: unknown[] = [];
+    const logs = spyLogger();
+    for (const exposeProviderErrors of [false, true]) {
+      let calls = 0;
+      const client: ResendLike = {
+        emails: {
+          send(...args) {
+            calls += 1;
+            return failing(409, 'invalid_idempotent_request').emails.send(
+              ...args,
+            );
+          },
+        },
+      };
+      const sender = new ResendEmailSender({
+        client,
+        retry: noWait,
+        exposeProviderErrors,
+        logger: logs,
+        quarantine: {
+          async park(input) {
+            parks.push(input);
+            return { id: 'parked' };
+          },
+        },
       });
+      for (const message of [
+        { ...base, idempotencyKey: 'key_1' },
+        { ...secret, idempotencyKey: 'key_2' },
+      ]) {
+        const thrown = await sender.send(message).catch((error) => error);
+        expect(EmailError.is(thrown)).toBe(true);
+        expect(thrown).toMatchObject({
+          code: 'KeyConflict',
+          message:
+            'Email idempotency key was already used with different content',
+        });
+        expect(serialize(thrown)).not.toContain(address);
+        expect(serialize(thrown)).not.toContain('key_');
+      }
+      // Each send made one request, so a conflict is not retried.
+      expect(calls).toBe(2);
     }
+    expect(parks).toEqual([]);
+    expect(logs.calls).toEqual([]);
   });
 
   it('exposes provider text only for a message that is not sensitive', async () => {

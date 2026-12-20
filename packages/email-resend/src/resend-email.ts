@@ -66,19 +66,24 @@ export interface ResendEmailSenderConfig {
   readonly exposeProviderErrors?: boolean;
 }
 
-function terminal(
-  kind: 'rejected' | 'unavailable',
-  message?: string,
-): AbortError {
+type TerminalKind = 'rejected' | 'unavailable' | 'key-conflict';
+
+function terminal(kind: TerminalKind, message?: string): AbortError {
   const error = new Error(message);
   Object.assign(error, { emailKind: kind });
   return new AbortError(error);
 }
 
-function emailKind(error: unknown): 'rejected' | 'unavailable' | undefined {
+function emailKind(error: unknown): TerminalKind | undefined {
   if (typeof error === 'object' && error !== null && 'emailKind' in error) {
     const kind = error.emailKind;
-    if (kind === 'rejected' || kind === 'unavailable') return kind;
+    if (
+      kind === 'rejected' ||
+      kind === 'unavailable' ||
+      kind === 'key-conflict'
+    ) {
+      return kind;
+    }
   }
   return undefined;
 }
@@ -132,14 +137,10 @@ function shouldRetry(error: {
   );
 }
 
-/** Resend's text for these errors can hold the recipient. This message is ours and safe to show. */
-function safeMessage(name: string): string | undefined {
-  if (name !== 'invalid_idempotent_request') return undefined;
-  return 'Email idempotency key was already used with a different payload';
-}
-
 function mapSendError(error: unknown) {
   const kind = emailKind(error);
+  // Resend stores only requests that succeeded, so an earlier request with this key was accepted and an email went out.
+  if (kind === 'key-conflict') return EmailError.KeyConflict();
   if (kind === 'rejected') {
     return error instanceof Error && error.message !== ''
       ? EmailError.Rejected(error.message)
@@ -235,9 +236,12 @@ export class ResendEmailSender extends Adapter(EmailSender) {
               }
               throw retryable;
             }
+            if (result.error.name === 'invalid_idempotent_request') {
+              throw terminal('key-conflict');
+            }
             throw terminal(
               'rejected',
-              expose ? result.error.message : safeMessage(result.error.name),
+              expose ? result.error.message : undefined,
             );
           }
           if (!result.data?.id) throw terminal('unavailable', 'missing id');

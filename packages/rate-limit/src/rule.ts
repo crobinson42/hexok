@@ -18,8 +18,14 @@ export type RateDecision =
 const FIELDS = ['rate', 'perMs', 'burst'] as const;
 
 /**
+ * The most `burst * T` may be, in milliseconds, about 71,000 years. A key holds `now + burst * T`, and the arithmetic adds the window twice,
+ * so a window of 2^51 keeps every value below 2^53, the last integer a double and a Lua number hold exactly.
+ */
+const MAX_WINDOW_MS = 2 ** 51;
+
+/**
  * Throws a `RangeError` that names each bad field. `rate`, `perMs`, and `burst` are positive integers, `rate` is at most `perMs`,
- * and `burst` times the refill interval is a safe integer.
+ * and `burst` times the refill interval is at most 2^51 ms.
  */
 export function assertRateRule(rule: RateRule): void {
   if (typeof rule !== 'object' || rule === null) {
@@ -35,7 +41,7 @@ export function assertRateRule(rule: RateRule): void {
   if (bad.length === 0) {
     if (rule.rate > rule.perMs) {
       bad.push('rate must be at most perMs');
-    } else if (!Number.isSafeInteger(rule.burst * intervalOf(rule))) {
+    } else if (rule.burst * intervalOf(rule) > MAX_WINDOW_MS) {
       bad.push('burst times the refill interval is too large');
     }
   }
@@ -44,7 +50,7 @@ export function assertRateRule(rule: RateRule): void {
   }
 }
 
-/** `T`, the time one token takes to refill, in whole milliseconds. */
+/** `T`, the time one token takes to refill, in whole milliseconds: `ceil(perMs / rate)`. */
 export function intervalOf(rule: RateRule): number {
   return Math.ceil(rule.perMs / rule.rate);
 }
@@ -60,8 +66,11 @@ export interface GcraResult {
  * The generic cell rate algorithm. `stored` is when the key's bucket is full again, or `undefined` for a key that is absent or expired.
  * The Redis script does the same arithmetic. The parity tests hold the two to the same results.
  *
- * `T = ceil(perMs / rate)`, and `W = burst * T`. A take is allowed at `now` when `tat + T - W <= now`, where `tat = max(stored, now)`.
+ * `T = ceil(perMs / rate)`, and `W = burst * T`. A take is allowed at `now` when `tat + T - W <= now`, where `tat = min(max(stored, now), now + W)`.
  * It stores `tat + T`. A refusal changes nothing, and says how long until the next take is allowed.
+ *
+ * A value this rule never writes, one above `now + W`, is read as `now + W`: an empty bucket. It comes from another clock, such as a primary that took
+ * over after a failover, or from a key another writer set. The clamp keeps a refusal from lasting longer than the rule's window.
  */
 export function gcra(
   stored: number | undefined,
@@ -70,7 +79,7 @@ export function gcra(
 ): GcraResult {
   const interval = intervalOf(rule);
   const window = rule.burst * interval;
-  const tat = Math.max(stored ?? now, now);
+  const tat = Math.min(Math.max(stored ?? now, now), now + window);
   const next = tat + interval;
   const allowAt = next - window;
   if (now < allowAt) {

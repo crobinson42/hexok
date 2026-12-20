@@ -27,7 +27,7 @@ if (!decision.ok) {
 
 A decision is `{ ok: true, remaining }` or `{ ok: false, retryAfterMs }`. `remaining` is how many more takes the key allows right now. `retryAfterMs` is how long until the next take is allowed. A refusal changes nothing, so a caller that retries early gets a shorter wait, not a longer one.
 
-The key is any string. The limiter does not parse it. Build it from what you limit, such as `login:${ip}`.
+The key is any string. The limiter does not parse it. Build it from what you limit, such as `login:${ip}`. An adapter can store the key as it is, and `@hexok/rate-limit-redis` puts it in the Redis key name, where `SLOWLOG` and `MONITOR` show it. Hash a key that holds personal data, such as an email.
 
 ## Rule
 
@@ -41,7 +41,7 @@ interface RateRule {
 
 `rate` tokens refill every `perMs`, and the bucket holds `burst`. A key that has not been used holds a full bucket. `burst` has no default, because a wrong guess either blocks real users or lets a flood through. The rule is an argument, so one limiter serves any number of rules, and a key can change rules between calls.
 
-`rate`, `perMs`, and `burst` are positive integers, and `rate` is at most `perMs`. `take` and `peek` throw a `RangeError` that names each bad field.
+`rate`, `perMs`, and `burst` are positive integers, `rate` is at most `perMs`, and `burst` times the refill interval is at most 2^51 ms, about 71,000 years. `take` and `peek` throw a `RangeError` that names each bad field.
 
 The limiter refills one token every `T = ceil(perMs / rate)` ms. It uses the generic cell rate algorithm. In any span of `d` ms, a key allows at most `burst + floor(d / T)` takes. When `rate` divides `perMs`, `T` is exact. Otherwise `T` is rounded up, so the limiter never allows more than the rule says.
 
@@ -53,16 +53,21 @@ The limiter refills one token every `T = ceil(perMs / rate)` ms. It uses the gen
 
 ## Errors
 
-`RateLimitError` is the error catalog. An adapter that cannot reach its store rejects with `RateLimitError.Unavailable`. The caller decides what that means. A limiter in front of a login should usually refuse, and one in front of a read can let the request through.
+`RateLimitError` is the error catalog. An adapter that cannot reach its store rejects with `RateLimitError.Unavailable`. The caller decides what that means: fail closed and refuse the request, or fail open and allow it.
+
+After `Unavailable`, the spend is unknown. The store may have run the take late, after the call gave up. A call that returns a decision spent exactly one token, or none when it was refused. A caller that retries on `Unavailable` can spend twice, so it should not.
 
 ```ts
-try {
-  await limiter.take(key, rule);
-} catch (error) {
-  if (RateLimitError.is(error)) {
-    // Redis is down. Choose: let the request through, or refuse it.
+async function allowLogin(ip: string): Promise<void> {
+  try {
+    const decision = await limiter.take(`login:${ip}`, loginRule);
+    if (!decision.ok) throw TooManyAttempts(decision.retryAfterMs);
+  } catch (error) {
+    if (!RateLimitError.is(error)) throw error;
+    // Fail closed: a login limiter that cannot count refuses, as the app's own error.
+    throw TooManyAttempts(1000);
+    // Fail open instead for a read that is safe to serve: `return;`
   }
-  throw error;
 }
 ```
 
@@ -73,6 +78,8 @@ Keeps each key in the process. It limits one process, so two replicas allow twic
 | Option | Default | Does |
 | --- | --- | --- |
 | `now` | `Date.now` | The clock in milliseconds. Pass a fake to test a rule without waiting. |
+
+`fullAt(key)` returns when a key's bucket is full again on that clock, or `undefined` for a key that holds nothing. Use it to compare an adapter with this one.
 
 It deletes a key when a read finds its bucket full again, and sweeps the rest every 1000 takes. Memory grows with the number of keys in use, not the number ever seen.
 

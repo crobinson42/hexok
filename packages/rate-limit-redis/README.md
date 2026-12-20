@@ -36,7 +36,11 @@ The port, the rule, and the decisions are in the [`@hexok/rate-limit` README](ht
 
 Each key is one string under `keyPrefix`. It holds the time, in epoch milliseconds on the Redis clock, when the key's bucket is full again. Redis expires the key at that time, so an idle key costs nothing. One Lua script reads the key, decides, and writes, so concurrent takes cannot spend the same token. The script reads `TIME` from Redis, so processes with different clocks agree.
 
-A refusal writes nothing. A key that is missing, expired, or holds another type or text is read as a full bucket, and the next take overwrites it. An application that moves from its own limiter can reuse the prefix. Its old keys read as full once.
+A refusal writes nothing.
+
+A key that is missing or expired reads as a full bucket. So does a key that holds another type, or text that is not a number, and the next take overwrites it. An application that moves from its own limiter can reuse the prefix. Its old keys read as full once.
+
+A number above `now + burst × T` is not one this limiter writes for that rule. It comes from another clock, such as a primary that took over after a failover, from a rule with a wider window, or from another writer. It reads as `now + burst × T`: an empty bucket. A take is refused with `retryAfterMs` of one refill interval, and nothing is written, until the key expires or the time catches up to it. The limiter writes every key with an expiry, so its own keys do not stay. A number that another writer set without an expiry stays until `reset(key)`.
 
 ## Timeouts
 
@@ -44,7 +48,7 @@ A limiter sits in front of requests, so no call waits long for Redis. Each call 
 
 During a Redis outage, each call waits up to `commandTimeoutMs` (default 1000) and then rejects with `RateLimitError.Unavailable`. The original error is its `cause`, with the key left out. Set a lower `commandTimeoutMs` when your application wants an instant refusal.
 
-A call that rejects with `Unavailable` may still have spent its token. Redis can run a command late, after the call gave up. A call that returns a decision has spent exactly one token, or none when it was refused.
+After `Unavailable`, the spend is unknown: Redis can run a command late, after the call gave up. A caller that retries on `Unavailable` can spend twice. The [port README](https://crobinson42.github.io/hexok/packages/rate-limit/) shows the choice between failing closed and failing open.
 
 Every failure of a call is `Unavailable`, a `LifecycleError` such as `NotStarted` included. `RangeError` for a bad rule is the one exception. It is a bug in the caller, so it is thrown as it is.
 

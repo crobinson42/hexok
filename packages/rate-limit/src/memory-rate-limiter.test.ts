@@ -285,3 +285,74 @@ describe('the port', () => {
     });
   });
 });
+
+describe('the window cap and the clamp', () => {
+  it('accepts a window of 2^51 ms, takes from a fresh key, and refuses a larger one', async () => {
+    const { limiter, time } = setup();
+    const widest = { rate: 1, perMs: 2 ** 51, burst: 1 };
+    expect(() => assertRateRule(widest)).not.toThrow();
+    expect(await limiter.take('k', widest)).toEqual({ ok: true, remaining: 0 });
+    expect(limiter.fullAt('k')).toBe(time.now() + 2 ** 51);
+    expect(Number.isSafeInteger((limiter.fullAt('k') ?? 0) + 2 ** 51)).toBe(
+      true,
+    );
+
+    for (const rule of [
+      { rate: 1, perMs: Number.MAX_SAFE_INTEGER, burst: 1 },
+      { rate: 1, perMs: 2 ** 51 + 1, burst: 1 },
+      { rate: 1, perMs: 2 ** 40, burst: 2 ** 12 },
+    ]) {
+      expect(() => assertRateRule(rule)).toThrow(RangeError);
+      await expect(limiter.take('other', rule)).rejects.toThrow(
+        'burst times the refill interval is too large',
+      );
+    }
+  });
+
+  it('reads a stored time above now + burst * T as an empty bucket, so a refusal is never longer than T', () => {
+    const rule = { rate: 1, perMs: 1000, burst: 3 };
+    const now = 1_000_000;
+    for (const stored of [
+      now + 3000,
+      now + 3001,
+      now + 60_000,
+      now + 2 ** 50,
+      1e300,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      expect(gcra(stored, now, rule), String(stored)).toEqual({
+        decision: { ok: false, retryAfterMs: 1000 },
+        next: undefined,
+      });
+    }
+    // At the edge of the window, it is allowed once its time comes: one token short of full.
+    expect(gcra(now + 2000, now, rule)).toEqual({
+      decision: { ok: true, remaining: 0 },
+      next: now + 3000,
+    });
+  });
+
+  it('a key written under a wider rule reads as empty under a narrower one, and refills as time passes', async () => {
+    const { limiter, time } = setup();
+    for (let i = 0; i < 10; i += 1) {
+      await limiter.take('k', { rate: 1, perMs: 1000, burst: 10 });
+    }
+    const narrow = { rate: 1, perMs: 1000, burst: 2 };
+    expect(await limiter.take('k', narrow)).toEqual({
+      ok: false,
+      retryAfterMs: 1000,
+    });
+    // The wide key held 10 s. It is allowed again when what is left fits the narrow window less one token.
+    time.advance(9000);
+    expect(await limiter.take('k', narrow)).toEqual({ ok: true, remaining: 0 });
+  });
+
+  it('fullAt is the stored time, and undefined for a key that holds nothing', async () => {
+    const { limiter, time } = setup();
+    expect(limiter.fullAt('k')).toBeUndefined();
+    await limiter.take('k', perSecond);
+    expect(limiter.fullAt('k')).toBe(time.now() + 1000);
+    time.advance(1000);
+    expect(limiter.fullAt('k')).toBeUndefined();
+  });
+});

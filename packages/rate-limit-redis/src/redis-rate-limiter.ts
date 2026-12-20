@@ -7,6 +7,7 @@ import {
 } from '@hexok/ioredis-lifecycle';
 import {
   assertRateRule,
+  intervalOf,
   type RateDecision,
   RateLimitError,
   RateLimiter,
@@ -117,7 +118,7 @@ export class RedisRateLimiter extends Adapter(RateLimiter) {
     rule: RateRule,
   ): Promise<RateDecision> {
     assertRateRule(rule);
-    const interval = Math.ceil(rule.perMs / rule.rate);
+    const interval = intervalOf(rule);
     let reply: unknown;
     try {
       reply = await this.#lifecycle.run(mode, ({ commands }) =>

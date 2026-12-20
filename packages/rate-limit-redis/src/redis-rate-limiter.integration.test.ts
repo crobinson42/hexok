@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  intervalOf,
   MemoryRateLimiter,
   RateLimitError,
   type RateRule,
@@ -175,6 +176,82 @@ describe.each(targets)('RedisRateLimiter on %s', (name, url) => {
     expect(await redis.type(key)).toBe('string');
   });
 
+  it.skipIf(!url)(
+    'reads a number above now + burst * T as an empty bucket, never refuses longer than T, and never rejects',
+    async () => {
+      const { limiter, keyPrefix, redis } = await started();
+      const rule = { rate: 1, perMs: 1000, burst: 3 };
+      for (const [name, set] of [
+        ['garbage', (key: string) => redis.set(key, '1e300')],
+        ['infinity', (key: string) => redis.set(key, 'inf')],
+        [
+          'skewed clock',
+          (key: string) =>
+            redis.set(key, String(Date.now() + 3600_000), 'PX', 60_000),
+        ],
+      ] as const) {
+        const key = track(`${keyPrefix}${name}`);
+        await set(key);
+        const value = await redis.get(key);
+        const ttl = await redis.pttl(key);
+
+        expect(await limiter.take(name, rule), name).toEqual({
+          ok: false,
+          retryAfterMs: 1000,
+        });
+        expect(await limiter.peek(name, rule), name).toEqual({
+          ok: false,
+          retryAfterMs: 1000,
+        });
+        expect(await redis.get(key), name).toBe(value);
+        expect(await redis.pttl(key), name).toBeLessThanOrEqual(ttl);
+
+        // A refusal writes nothing, so a key with no expiry stays until it is reset.
+        await limiter.reset(name);
+        expect(await limiter.take(name, rule), name).toEqual({
+          ok: true,
+          remaining: 2,
+        });
+      }
+    },
+  );
+
+  it.skipIf(!url)('reads NaN as a key that holds nothing', async () => {
+    const { limiter, keyPrefix, redis } = await started();
+    const key = track(`${keyPrefix}nan`);
+    await redis.set(key, 'nan');
+    expect(await limiter.take('nan', burstFive)).toEqual({
+      ok: true,
+      remaining: 4,
+    });
+  });
+
+  it.skipIf(!url)(
+    'takes from a fresh key under the widest window, 2^51 ms',
+    async () => {
+      const { limiter, keyPrefix, redis } = await started();
+      const key = track(`${keyPrefix}wide`);
+      const widest = { rate: 1, perMs: 2 ** 51, burst: 1 };
+      const before = Date.now();
+      expect(await limiter.take('wide', widest)).toEqual({
+        ok: true,
+        remaining: 0,
+      });
+      expect(Number(await redis.get(key))).toBeGreaterThanOrEqual(
+        before + 2 ** 51 - 1000,
+      );
+      expect(await redis.pttl(key)).toBeGreaterThan(2 ** 51 - 5000);
+      expect(await limiter.take('wide', widest)).toMatchObject({ ok: false });
+      await expect(
+        limiter.take('wide', {
+          rate: 1,
+          perMs: Number.MAX_SAFE_INTEGER,
+          burst: 1,
+        }),
+      ).rejects.toThrow(RangeError);
+    },
+  );
+
   it.skipIf(!url)('reads a key that holds text as a full bucket', async () => {
     const { limiter, keyPrefix, redis } = await started();
     const key = track(`${keyPrefix}text`);
@@ -303,34 +380,42 @@ describe.each(targets)('RedisRateLimiter on %s', (name, url) => {
     async () => {
       const redis = new Redis(url ?? '');
       clients.push(redis);
-      const rules: RateRule[] = [
-        { rate: 1, perMs: 1000, burst: 3 },
-        { rate: 10, perMs: 1000, burst: 2 },
-        { rate: 1, perMs: 60_000, burst: 5 },
-        { rate: 3, perMs: 1000, burst: 1 },
-        { rate: 7, perMs: 1000, burst: 4 },
-        { rate: 100, perMs: 60_000, burst: 1 },
+      const constant = (rule: RateRule): RateRule[] =>
+        Array.from({ length: 18 }, () => rule);
+      const wide = { rate: 1, perMs: 1000, burst: 10 };
+      const narrow = { rate: 1, perMs: 1000, burst: 2 };
+      // One rule for each step. Two runs change rule on a key that holds state, so the clamp is in the comparison.
+      const runs: RateRule[][] = [
+        constant({ rate: 1, perMs: 1000, burst: 3 }),
+        constant({ rate: 10, perMs: 1000, burst: 2 }),
+        constant({ rate: 1, perMs: 60_000, burst: 5 }),
+        constant({ rate: 3, perMs: 1000, burst: 1 }),
+        constant({ rate: 7, perMs: 1000, burst: 4 }),
+        constant({ rate: 100, perMs: 60_000, burst: 1 }),
+        [...constant(wide).slice(0, 9), ...constant(narrow).slice(9)],
+        [...constant(narrow).slice(0, 9), ...constant(wide).slice(9)],
       ];
       // Moves in milliseconds before each step: bursts, pauses, and a full refill.
       const gaps = [
         0, 0, 0, 0, 1, 40, 0, 143, 0, 999, 0, 0, 7, 0, 5000, 0, 0, 0,
       ];
       const base = Date.now();
-      for (const rule of rules) {
+      for (const [run, steps] of runs.entries()) {
         const key = track(`${prefix()}parity`);
         let now = base;
         let wroteAt = base;
         const memory = new MemoryRateLimiter({ now: () => now });
         for (const [index, gap] of gaps.entries()) {
+          const rule = steps[index] as RateRule;
+          const where = `run ${run} step ${index} ${JSON.stringify(rule)}`;
           now += gap;
           const mode = index % 4 === 3 ? 'peek' : 'take';
-          const interval = Math.ceil(rule.perMs / rule.rate);
           const reply = (await redis.eval(
             takeScript,
             1,
             key,
             mode,
-            interval,
+            intervalOf(rule),
             rule.burst,
             now,
           )) as [number, number];
@@ -340,11 +425,16 @@ describe.each(targets)('RedisRateLimiter on %s', (name, url) => {
             reply[0] === 1
               ? { ok: true, remaining: reply[1] }
               : { ok: false, retryAfterMs: reply[1] };
-          expect(decision, `${JSON.stringify(rule)} step ${index}`).toEqual(
-            expected,
-          );
+          expect(decision, where).toEqual(expected);
+
+          // The value in Redis is when the bucket is full again. Redis expires it by its own clock, and this run moves a fake one,
+          // so a value that is not after `now` stands for a key that holds nothing.
+          const raw = await redis.get(key);
+          const stored =
+            raw !== null && Number(raw) > now ? Number(raw) : undefined;
+          expect(stored, where).toBe(memory.fullAt('parity'));
         }
-        // The value is when the bucket is full again. The TTL was set against the time of the last write, and has run down in real time since.
+        // The TTL was set against the time of the last write, and has run down in real time since.
         const stored = await redis.get(key);
         if (stored !== null) {
           const expectedTtl = Number(stored) - wroteAt;
@@ -355,6 +445,7 @@ describe.each(targets)('RedisRateLimiter on %s', (name, url) => {
       }
     },
   );
+
   // The ACL line names `client|setinfo`, which Redis 6.2 does not have. The sibling ACL tests run on 7.x only.
   it.skipIf(!url || name !== 'REDIS_URL')(
     'runs as the documented least-privilege user without an ACL refusal',

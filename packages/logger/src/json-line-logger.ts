@@ -1,4 +1,5 @@
 import { Adapter } from 'hexok';
+import { normalizeFields } from './fields.js';
 import { allows, type LogLevel } from './level.js';
 import { type LogFields, Logger } from './logger.js';
 import { type NormalizedError, normalizeError } from './normalize-error.js';
@@ -10,7 +11,7 @@ export class JsonLineLogger extends Adapter(Logger) {
   constructor(config?: { minLevel?: LogLevel; bindings?: LogFields }) {
     super();
     this.#minLevel = config?.minLevel ?? 'info';
-    this.#bindings = config?.bindings ?? {};
+    this.#bindings = normalizeFields(config?.bindings ?? {});
   }
 
   debug(message: string, fields?: LogFields): void {
@@ -56,7 +57,7 @@ export class JsonLineLogger extends Adapter(Logger) {
     if (!allows(level, this.#minLevel)) return;
     const record: Record<string, unknown> = {
       ...this.#bindings,
-      ...fields,
+      ...(fields && normalizeFields(fields)),
       time: new Date().toISOString(),
       level,
       message,

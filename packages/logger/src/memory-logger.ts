@@ -1,5 +1,5 @@
 import { Adapter } from 'hexok';
-import { mergeFields } from './fields.js';
+import { mergeFields, normalizeFields } from './fields.js';
 import { allows, type LogLevel } from './level.js';
 import { type LogFields, Logger } from './logger.js';
 import { type NormalizedError, normalizeError } from './normalize-error.js';
@@ -25,7 +25,7 @@ export class MemoryLogger extends Adapter(Logger) {
   }) {
     super();
     this.#minLevel = config?.minLevel ?? 'debug';
-    this.#bindings = config?.bindings ?? {};
+    this.#bindings = normalizeFields(config?.bindings ?? {});
     this.#store = config?.store ?? [];
     this.records = this.#store;
   }
@@ -78,7 +78,7 @@ export class MemoryLogger extends Adapter(Logger) {
       time: new Date().toISOString(),
       level,
       message,
-      fields: mergeFields(this.#bindings, fields),
+      fields: mergeFields(this.#bindings, fields && normalizeFields(fields)),
     };
     if (error) {
       this.#store.push({ ...record, error });

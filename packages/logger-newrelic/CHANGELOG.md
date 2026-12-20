@@ -1,5 +1,18 @@
 # @hexok/logger-newrelic
 
+## 2.0.0
+
+### Major Changes
+
+- [#94](https://github.com/crobinson42/hexok/pull/94) [`2cea982`](https://github.com/crobinson42/hexok/commit/2cea982ae384700041dec7411ee4ab92a0038688) Thanks [@crobinson42](https://github.com/crobinson42)! - Add `minLevel` (`'error'` by default, as today). With `'warn'`, `warn` calls `noticeError(message, attributes)`. The README now gives the `newrelic` peer range as `>=14`, which is what `package.json` says.
+  
+  The `@hexok/logger` range is now `^0.3.0`. Upgrade `@hexok/logger-newrelic` together with `@hexok/logger` 0.3.0.
+
+### Patch Changes
+
+- Updated dependencies [[`7418184`](https://github.com/crobinson42/hexok/commit/741818474951de5184027605a198e1c36a271b54)]:
+  - @hexok/logger@0.3.0
+
 ## 1.0.0
 
 ### Major Changes

@@ -1,6 +1,6 @@
 {
   "name": "@hexok/logger",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Logger port and in-process adapters for hexok.",
   "type": "module",
   "license": "MIT",

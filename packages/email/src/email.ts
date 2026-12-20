@@ -29,6 +29,9 @@ export interface EmailMessage {
    * `Content-Transfer-Encoding`, and `MIME-Version`.
    */
   readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * A provider that dedupes on keys sends one email for one key. Reusing a key with different content throws `EmailError.KeyConflict`.
+   */
   readonly idempotencyKey?: string;
   /** Keeps recipients, subject, and body out of quarantine and logs. Use it for one-time codes and reset links. */
   readonly sensitive?: boolean;
@@ -43,6 +46,9 @@ export class EmailError extends Errors('email', {
   InvalidMessage: { message: 'Email needs text or html' },
   InvalidHeader: { message: 'Email header is not allowed' },
   Rejected: { message: 'Email was rejected' },
+  KeyConflict: {
+    message: 'Email idempotency key was already used with different content',
+  },
   RateLimited: { message: 'Email provider rate limited the send' },
   Unavailable: { message: 'Email provider is unavailable' },
 }) {}

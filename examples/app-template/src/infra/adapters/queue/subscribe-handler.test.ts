@@ -52,6 +52,7 @@ function deps(maxDeliveries: QueueMaxDeliveries = 20) {
 describe('subscribeHandler', () => {
   it('subscribes the event token and defaults the group to the handler token', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const handler = new CountingHandler();
     const subscription = await subscribeHandler(queue, handler, deps());
     expect(subscription).toEqual({
@@ -67,6 +68,7 @@ describe('subscribeHandler', () => {
 
   it('uses a static group when the handler class sets one', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const subscription = await subscribeHandler(
       queue,
       new GroupedHandler(),
@@ -77,6 +79,7 @@ describe('subscribeHandler', () => {
 
   it('gives the queue the maxDeliveries it was given', async () => {
     const queue = new MemoryQueue({ visibilityMs: 100 });
+    await queue.start();
     await subscribeHandler(queue, new ThrowingHandler(), deps(2));
     await queue.publish('posts.published', payload);
     await queue.advance(1000);
@@ -93,6 +96,7 @@ describe('subscribeHandler', () => {
 describe('deliver', () => {
   it('acks a valid payload and calls handle', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const handler = new CountingHandler();
     const options = deps();
     await subscribeHandler(queue, handler, options);
@@ -103,6 +107,7 @@ describe('deliver', () => {
 
   it('parks a payload the event schema rejects and drops it', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const handler = new CountingHandler();
     const options = deps();
     await subscribeHandler(queue, handler, options);
@@ -145,6 +150,7 @@ describe('deliver', () => {
       handle(): void {}
     }
     const queue = new MemoryQueue();
+    await queue.start();
     const options = deps();
     await subscribeHandler(queue, new StrictHandler(), options);
     expect(await deliver(queue, payload)).toMatchObject({ outcome: 'drop' });
@@ -157,6 +163,7 @@ describe('deliver', () => {
 
   it('throws when the park fails, so the queue delivers the payload again', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const options = deps();
     const failing = {
       park: async () => {
@@ -175,6 +182,7 @@ describe('deliver', () => {
 
   it('lets a handler throw so the queue can retry', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const options = deps();
     await subscribeHandler(queue, new ThrowingHandler(), options);
     expect(await deliver(queue, payload)).toMatchObject({

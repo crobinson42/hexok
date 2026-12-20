@@ -18,6 +18,7 @@ function collect<T = unknown>(): {
 describe('MemoryQueue delivery', () => {
   it('delivers on drain, not on publish, by default', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const { seen, handler } = collect();
     await queue.subscribe('jobs', {
       consumerGroup: 'a',
@@ -42,6 +43,7 @@ describe('MemoryQueue delivery', () => {
 
   it('delivers after a publish when deliver is onPublish, and stop waits for it', async () => {
     const queue = new MemoryQueue({ deliver: 'onPublish' });
+    await queue.start();
     const { seen, handler } = collect();
     await queue.subscribe('jobs', {
       consumerGroup: 'a',
@@ -60,6 +62,7 @@ describe('MemoryQueue delivery', () => {
 
   it('gives a handler a copy that went through JSON', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const payload = { when: new Date(0), nested: { list: [1, 2] } };
     const { seen, handler } = collect();
     await queue.subscribe('jobs', {
@@ -79,14 +82,14 @@ describe('MemoryQueue delivery', () => {
 
   it('rejects a payload JSON cannot hold, and takes undefined as Redis does', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;
-    await expect(queue.publish('jobs', cycle)).rejects.toThrow(
-      'memory queue: payload is not JSON',
+    // The native TypeError, as RedisQueue rejects with.
+    await expect(queue.publish('jobs', cycle)).rejects.toBeInstanceOf(
+      TypeError,
     );
-    await expect(queue.publish('jobs', 1n)).rejects.toThrow(
-      'memory queue: payload is not JSON',
-    );
+    await expect(queue.publish('jobs', 1n)).rejects.toBeInstanceOf(TypeError);
 
     const { seen, handler } = collect();
     await queue.subscribe('jobs', {
@@ -108,6 +111,7 @@ describe('MemoryQueue delivery', () => {
 
   it('delivers every message to every group, and a duplicate group rejects', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const first = collect();
     const second = collect();
     await queue.subscribe('jobs', {
@@ -137,6 +141,7 @@ describe('MemoryQueue delivery', () => {
 
   it('validates what Redis validates', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const { handler } = collect();
     await expect(
       queue.subscribe('jobs', {
@@ -163,6 +168,7 @@ describe('MemoryQueue delivery', () => {
 
   it('stops delivering to a group after unsubscribe, and the group keeps its place', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const { seen, handler } = collect();
     const options = { consumerGroup: 'a', maxDeliveries: 1, handler };
     await queue.subscribe('jobs', options);
@@ -182,6 +188,7 @@ describe('MemoryQueue delivery', () => {
 describe('MemoryQueue startFrom', () => {
   it('places a new group at the earliest entry, now, a timestamp, or a stream id', async () => {
     const queue = new MemoryQueue({ now: 1000 });
+    await queue.start();
     const first = await queue.publish('jobs', 'first');
     await queue.advance(10);
     await queue.publish('jobs', 'second');
@@ -225,6 +232,7 @@ describe('MemoryQueue startFrom', () => {
 describe('MemoryQueue retries and ceilings', () => {
   it('redelivers a retry after visibilityMs, and ends a drain at the ceiling', async () => {
     const queue = new MemoryQueue({ visibilityMs: 100 });
+    await queue.start();
     const seen: number[] = [];
     await queue.subscribe('jobs', {
       consumerGroup: 'a',
@@ -265,6 +273,7 @@ describe('MemoryQueue retries and ceilings', () => {
 
   it('uses onError for a throw, and unlimited never gives up', async () => {
     const queue = new MemoryQueue({ visibilityMs: 10 });
+    await queue.start();
     let calls = 0;
     await queue.subscribe('retry', {
       consumerGroup: 'a',
@@ -299,6 +308,7 @@ describe('MemoryQueue retries and ceilings', () => {
 
   it('honors concurrency', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     let running = 0;
     let peak = 0;
     await queue.subscribe('jobs', {
@@ -323,6 +333,7 @@ describe('MemoryQueue retries and ceilings', () => {
 describe('MemoryQueue delays and replacements', () => {
   it('delivers a delayed publish when the clock reaches it', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const { seen, handler } = collect();
     await queue.subscribe('jobs', {
       consumerGroup: 'a',
@@ -341,6 +352,7 @@ describe('MemoryQueue delays and replacements', () => {
 
   it('replaces an entry with a retry that counts retries, keeps the payload, and belongs to its group', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const mine: Array<{
       retries: number | undefined;
       deliveries: number;
@@ -388,6 +400,7 @@ describe('MemoryQueue delays and replacements', () => {
 
   it('counts a replacement that cannot be built as a handler throw', async () => {
     const queue = new MemoryQueue({ visibilityMs: 10 });
+    await queue.start();
     await queue.subscribe('jobs', {
       consumerGroup: 'a',
       maxDeliveries: 2,
@@ -407,6 +420,7 @@ describe('MemoryQueue delays and replacements', () => {
 
   it('delivers a retry that is due now in the same drain', async () => {
     const queue = new MemoryQueue();
+    await queue.start();
     const retries: number[] = [];
     await queue.subscribe('jobs', {
       consumerGroup: 'a',
@@ -419,5 +433,160 @@ describe('MemoryQueue delays and replacements', () => {
     await queue.publish('jobs', 1);
     await queue.drain();
     expect(retries).toEqual([0, 1, 2]);
+  });
+});
+
+describe('MemoryQueue drain limit', () => {
+  const rounds = 'memory queue: drain did not settle after 10000 rounds';
+
+  it('rejects a drain that a handler keeps alive with { retryInMs: 0 }, and names the likely cause', async () => {
+    const queue = new MemoryQueue();
+    await queue.start();
+    let calls = 0;
+    await queue.subscribe('jobs', {
+      consumerGroup: 'a',
+      maxDeliveries: 'unlimited',
+      handler: async () => {
+        calls += 1;
+        return { retryInMs: 0 };
+      },
+    });
+    await queue.publish('jobs', 1);
+
+    const drained = queue.drain();
+    await expect(drained).rejects.toThrow(rounds);
+    await expect(drained).rejects.toThrow(/retryInMs: 0/);
+    expect(calls).toBe(10_000);
+  });
+
+  it('rejects an advance that never settles, and still takes the next call', async () => {
+    const queue = new MemoryQueue();
+    await queue.start();
+    let loop = true;
+    await queue.subscribe('jobs', {
+      consumerGroup: 'a',
+      maxDeliveries: 'unlimited',
+      handler: async () => (loop ? { retryInMs: 1 } : 'ack'),
+    });
+    await queue.publish('jobs', 1);
+
+    await expect(queue.advance(1_000_000)).rejects.toThrow(rounds);
+    loop = false;
+    await queue.advance(1);
+    await queue.drain();
+    expect(queue.waiting).toBe(0);
+  });
+
+  it('settles a long run of retries that is under the limit', async () => {
+    const queue = new MemoryQueue();
+    await queue.start();
+    let calls = 0;
+    await queue.subscribe('jobs', {
+      consumerGroup: 'a',
+      maxDeliveries: 'unlimited',
+      handler: async () => {
+        calls += 1;
+        return calls < 500 ? { retryInMs: 0 } : 'ack';
+      },
+    });
+    await queue.publish('jobs', 1);
+    await queue.drain();
+    expect(calls).toBe(500);
+  });
+});
+
+describe('MemoryQueue lifecycle', () => {
+  const handler = async (): Promise<void> => undefined;
+
+  it('rejects publish and subscribe before start(), as RedisQueue does', async () => {
+    const queue = new MemoryQueue();
+    await expect(queue.publish('jobs', 1)).rejects.toThrow(
+      'queue: not started. Call and await start() before publish().',
+    );
+    await expect(
+      queue.subscribe('jobs', {
+        consumerGroup: 'a',
+        maxDeliveries: 1,
+        handler,
+      }),
+    ).rejects.toThrow(
+      'queue: not started. Call and await start() before subscribe().',
+    );
+    expect(queue.published).toEqual([]);
+  });
+
+  it('rejects them after stop(), and takes them again after start()', async () => {
+    const queue = new MemoryQueue();
+    await queue.start();
+    await queue.publish('jobs', 1);
+    await queue.stop();
+    await expect(queue.publish('jobs', 2)).rejects.toThrow(
+      'queue: stop() was called. Call start() again before publish().',
+    );
+    await expect(
+      queue.subscribe('jobs', {
+        consumerGroup: 'a',
+        maxDeliveries: 1,
+        handler,
+      }),
+    ).rejects.toThrow(
+      'queue: stop() was called. Call start() again before subscribe().',
+    );
+    await queue.start();
+    await expect(queue.publish('jobs', 3)).resolves.toBeTypeOf('string');
+  });
+});
+
+describe('MemoryQueue startFrom', () => {
+  it('rejects an id that XGROUP CREATE would refuse, and creates no group', async () => {
+    const queue = new MemoryQueue();
+    await queue.start();
+    const handler = async (): Promise<void> => undefined;
+    for (const afterStreamId of ['garbage', '1-', '-1', '1-2-3', '', '1.5']) {
+      await expect(
+        queue.subscribe('jobs', {
+          consumerGroup: 'a',
+          maxDeliveries: 1,
+          startFrom: { afterStreamId },
+          handler,
+        }),
+      ).rejects.toThrow('ERR Invalid stream ID');
+    }
+    for (const afterTimestampMs of [Number.NaN, -1, 1.5]) {
+      await expect(
+        queue.subscribe('jobs', {
+          consumerGroup: 'a',
+          maxDeliveries: 1,
+          startFrom: { afterTimestampMs },
+          handler,
+        }),
+      ).rejects.toThrow('ERR Invalid stream ID');
+    }
+    // The failed calls left nothing subscribed.
+    await expect(
+      queue.subscribe('jobs', {
+        consumerGroup: 'a',
+        maxDeliveries: 1,
+        startFrom: { afterStreamId: '5' },
+        handler,
+      }),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe('MemoryQueue replacement payload', () => {
+  it('counts a payload JSON cannot hold as a handler throw, with the native error recorded', async () => {
+    const queue = new MemoryQueue();
+    await queue.start();
+    await queue.subscribe('jobs', {
+      consumerGroup: 'a',
+      maxDeliveries: 2,
+      handler: async () => ({ retryInMs: 10, payload: 1n }),
+    });
+    await queue.publish('jobs', 1);
+    await queue.drain();
+
+    expect(queue.handoffs[0]).toMatchObject({ outcome: 'retry' });
+    expect(queue.handoffs[0]?.error).toBeInstanceOf(TypeError);
   });
 });

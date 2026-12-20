@@ -125,8 +125,9 @@ const time = new Date('2026-11-05T12:00:00.000Z');
 let queue: RecordingQueue;
 let publisher: IntegrationPublisher<typeof Billing>;
 
-beforeEach(() => {
+beforeEach(async () => {
   queue = new RecordingQueue();
+  await queue.start();
   publisher = new IntegrationPublisher(Billing, { queue });
 });
 

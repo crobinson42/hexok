@@ -43,14 +43,14 @@ export function describeQueueContract(
       await Promise.all(open.splice(0).map((harness) => harness.stop()));
     });
 
-    async function begin(): Promise<{
+    async function begin(options: { started?: boolean } = {}): Promise<{
       harness: QueueContractHarness;
       queue: Queue;
       topic: string;
     }> {
       const harness = await factory();
       open.push(harness);
-      await harness.start?.();
+      if (options.started !== false) await harness.start?.();
       return { harness, queue: harness.queue, topic: `jobs-${randomUUID()}` };
     }
 
@@ -428,12 +428,171 @@ export function describeQueueContract(
       expect(seen).toEqual(['after']);
     });
 
-    test('rejects a payload that JSON cannot hold', async () => {
+    test('rejects a payload that JSON cannot hold with the TypeError JSON.stringify throws', async () => {
       const { queue, topic } = await begin();
-      await expect(queue.publish(topic, 1n)).rejects.toThrow();
+      await expect(queue.publish(topic, 1n)).rejects.toBeInstanceOf(TypeError);
       const cycle: Record<string, unknown> = {};
       cycle.self = cycle;
-      await expect(queue.publish(topic, cycle)).rejects.toThrow();
+      await expect(queue.publish(topic, cycle)).rejects.toBeInstanceOf(
+        TypeError,
+      );
+    });
+
+    test('rejects publish and subscribe before start()', async () => {
+      const { queue, topic } = await begin({ started: false });
+      await expect(queue.publish(topic, 1)).rejects.toThrow(/not started/);
+      await expect(
+        queue.subscribe(topic, {
+          consumerGroup: 'workers',
+          maxDeliveries: 1,
+          handler: async () => undefined,
+        }),
+      ).rejects.toThrow(/not started/);
+    });
+
+    test('rejects publish and subscribe after stop()', async () => {
+      const { harness, queue, topic } = await begin();
+      await harness.stop();
+      await expect(queue.publish(topic, 1)).rejects.toThrow(
+        /stop\(\) was called/,
+      );
+      await expect(
+        queue.subscribe(topic, {
+          consumerGroup: 'workers',
+          maxDeliveries: 1,
+          handler: async () => undefined,
+        }),
+      ).rejects.toThrow(/stop\(\) was called/);
+    });
+
+    test('starts a new group after a timestamp or a stream id, and rejects an id Redis would refuse', async () => {
+      const { harness, queue, topic } = await begin();
+      const first = await queue.publish(topic, 'a');
+      await harness.advance(30);
+      const second = await queue.publish(topic, 'b');
+      await harness.advance(30);
+      await queue.publish(topic, 'c');
+
+      const afterId: unknown[] = [];
+      await queue.subscribe(topic, {
+        consumerGroup: 'by-id',
+        maxDeliveries: 1,
+        startFrom: { afterStreamId: first },
+        handler: async (message) => {
+          afterId.push(message.payload);
+        },
+      });
+      const afterTime: unknown[] = [];
+      await queue.subscribe(topic, {
+        consumerGroup: 'by-time',
+        maxDeliveries: 1,
+        startFrom: { afterTimestampMs: Number(second.split('-')[0]) },
+        handler: async (message) => {
+          afterTime.push(message.payload);
+        },
+      });
+      await until(
+        harness,
+        () => afterId.length === 2 && afterTime.length === 1,
+      );
+
+      expect(afterId).toEqual(['b', 'c']);
+      expect(afterTime).toEqual(['c']);
+      await expect(
+        queue.subscribe(topic, {
+          consumerGroup: 'garbage',
+          maxDeliveries: 1,
+          startFrom: { afterStreamId: 'garbage' },
+          handler: async () => undefined,
+        }),
+      ).rejects.toThrow();
+    });
+
+    test("keeps a group's place across unsubscribe and subscribe", async () => {
+      const { harness, queue, topic } = await begin();
+      const seen: unknown[] = [];
+      const subscribe = () =>
+        queue.subscribe(topic, {
+          consumerGroup: 'workers',
+          maxDeliveries: 1,
+          // Only a new group starts here. This one exists, so it keeps its place.
+          startFrom: 'now',
+          handler: async (message) => {
+            seen.push(message.payload);
+          },
+        });
+      await subscribe();
+      await queue.publish(topic, 1);
+      await until(harness, () => seen.length === 1);
+      await queue.unsubscribe(topic, { consumerGroup: 'workers' });
+      await queue.publish(topic, 2);
+      await quietFor(harness, harness.visibilityMs);
+      expect(seen).toEqual([1]);
+
+      await subscribe();
+      await until(harness, () => seen.length === 2);
+
+      expect(seen).toEqual([1, 2]);
+    });
+
+    test("acks a throw once with onError 'ack', and acks the entry", async () => {
+      const { harness, queue, topic } = await begin();
+      const seen: number[] = [];
+      await queue.subscribe(topic, {
+        consumerGroup: 'workers',
+        maxDeliveries: 5,
+        onError: 'ack',
+        handler: async (message) => {
+          seen.push(message.deliveries);
+          throw new Error('boom');
+        },
+      });
+      await queue.publish(topic, 'x');
+      await until(harness, () => seen.length === 1);
+      await quietFor(harness, harness.visibilityMs * 3);
+
+      expect(seen).toEqual([1]);
+    });
+
+    test('counts an invalid retryInMs as a handler throw: no replacement, and onError picks what happens', async () => {
+      const { harness, queue, topic } = await begin();
+      const retried: Array<{
+        deliveries: number;
+        retries: number | undefined;
+      }> = [];
+      await queue.subscribe(topic, {
+        consumerGroup: 'retrying',
+        maxDeliveries: 3,
+        handler: async (message) => {
+          retried.push({
+            deliveries: message.deliveries,
+            retries: message.retries,
+          });
+          return message.deliveries === 1 ? { retryInMs: -5 } : 'ack';
+        },
+      });
+      const dropped: number[] = [];
+      await queue.subscribe(topic, {
+        consumerGroup: 'dropping',
+        maxDeliveries: 3,
+        onError: 'drop',
+        handler: async (message) => {
+          dropped.push(message.deliveries);
+          return { retryInMs: Number.NaN };
+        },
+      });
+      await queue.publish(topic, 'x');
+      await until(harness, () => retried.length === 1 && dropped.length === 1);
+      await harness.advance(harness.visibilityMs * 3);
+      await until(harness, () => retried.length === 2);
+      await quietFor(harness, harness.visibilityMs * 3);
+
+      // Delivery 2 of the same entry, with no retries: a throw, not a replacement.
+      expect(retried).toEqual([
+        { deliveries: 1, retries: 0 },
+        { deliveries: 2, retries: 0 },
+      ]);
+      expect(dropped).toEqual([1]);
     });
 
     test('rejects a ceiling, a concurrency, and a delay it cannot honor', async () => {

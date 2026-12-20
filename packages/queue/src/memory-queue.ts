@@ -113,20 +113,20 @@ interface Claim {
   readonly deliveries: number;
 }
 
-const NOT_JSON = 'memory queue: payload is not JSON';
+/** The most rounds one `drain()` or `advance()` runs. A round is every handler that is ready at the clock's time. */
+const MAX_ROUNDS = 10_000;
+
+/** `<ms>` or `<ms>-<seq>`, as XGROUP CREATE reads a stream id. */
+const STREAM_ID = /^\d+(?:-\d+)?$/;
 
 function assertDelay(name: 'delayMs' | 'retryInMs', value: number): void {
   if (Number.isFinite(value) && value >= 0) return;
   throw new Error(`queue: ${name} must be a finite number, zero or more`);
 }
 
-/** The JSON text of a payload. A payload JSON cannot hold, such as a bigint or a cycle, rejects. `undefined` has no text, and is empty as it is in Redis. */
+/** The JSON text of a payload. A payload JSON cannot hold, such as a bigint or a cycle, throws the `TypeError` `JSON.stringify` throws, as in Redis. `undefined` has no text, and is empty as it is in Redis. */
 function encode(payload: unknown): string {
-  try {
-    return JSON.stringify(payload) ?? '';
-  } catch {
-    throw new Error(NOT_JSON);
-  }
+  return JSON.stringify(payload) ?? '';
 }
 
 function compareIds(a: string, b: string): number {
@@ -140,8 +140,11 @@ function compareIds(a: string, b: string): number {
  * `maxDeliveries`, `onError`, `concurrency`, `delayMs`, and `{ retryInMs }` replacements that carry `retries`.
  * Payloads go through JSON, so a handler reads what Redis would give it. Time is a clock the test moves with `advance()`.
  *
- * It never waits on a timer. `drain()` delivers every entry that is ready now, and a `'retry'` is ready again `visibilityMs` later,
- * so `drain()` always ends. It does not model a crash, a second consumer in one group, or `keepUnfinishedFor`.
+ * It never waits on a timer. `drain()` delivers every entry that is ready now, and a `'retry'` is ready again `visibilityMs` later.
+ * A handler that returns `{ retryInMs: 0 }` every time makes an entry that is ready at once, again and again, so `drain()` and `advance()`
+ * stop after 10,000 rounds and reject. It does not model a crash, a second consumer in one group, or `keepUnfinishedFor`.
+ *
+ * Like `RedisQueue`, it rejects `publish` and `subscribe` before `start()` and after `stop()`.
  */
 export class MemoryQueue extends Adapter(Queue) {
   /** Every call to `publish`. A retry replacement is not one. */
@@ -156,6 +159,7 @@ export class MemoryQueue extends Adapter(Queue) {
   readonly #subs = new Map<string, Subscription>();
   #now: number;
   #delayedCount = 0;
+  #state: 'idle' | 'ready' | 'stopped' = 'idle';
   /** Runs one at a time, so a drain and an advance never overlap. */
   #tail: Promise<void> = Promise.resolve();
 
@@ -170,6 +174,11 @@ export class MemoryQueue extends Adapter(Queue) {
     if (!Number.isFinite(this.#now)) {
       throw new Error('memory queue: now must be a finite number');
     }
+  }
+
+  /** Opens the queue. `publish` and `subscribe` reject until it is. */
+  override async start(): Promise<void> {
+    this.#state = 'ready';
   }
 
   /** The clock, in milliseconds. */
@@ -200,6 +209,7 @@ export class MemoryQueue extends Adapter(Queue) {
     payload: unknown,
     options: QueuePublishOptions = {},
   ): Promise<string> {
+    this.#assertReady('publish');
     const delayMs = options.delayMs ?? 0;
     assertDelay('delayMs', delayMs);
     const raw = encode(payload);
@@ -247,12 +257,15 @@ export class MemoryQueue extends Adapter(Queue) {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw new Error('queue: concurrency must be a positive integer');
     }
+    // As in Redis, a bad `startFrom` rejects before the group exists.
+    const startAfter = startAfterOf(options.startFrom);
+    this.#assertReady('subscribe');
     const state = this.#topic(topic);
     // As in Redis, a group that exists keeps its place, and `startFrom` only places a new one.
     let entry = state.groups.get(group);
     if (entry === undefined) {
       entry = {
-        cursor: cursorFor(state, options.startFrom),
+        cursor: cursorFor(state, options.startFrom, startAfter),
         pending: new Map(),
       };
       state.groups.set(group, entry);
@@ -276,14 +289,17 @@ export class MemoryQueue extends Adapter(Queue) {
     this.#subs.delete(`${topic}\0${options.consumerGroup}`);
   }
 
-  /** Delivers every entry that is ready at the clock's time, and every handler that follows from it, until nothing is ready. */
+  /**
+   * Delivers every entry that is ready at the clock's time, and every handler that follows from it, until nothing is ready.
+   * It rejects after 10,000 rounds. The usual cause is a handler that returns `{ retryInMs: 0 }` every time.
+   */
   drain(): Promise<void> {
-    return this.#enqueue(() => this.#settle());
+    return this.#enqueue(() => this.#settle({ left: MAX_ROUNDS }));
   }
 
   /**
    * Moves the clock forward `ms`, stopping at each time something comes due, a delayed entry or a retry, and draining there.
-   * Handlers see the clock at the time of their delivery.
+   * Handlers see the clock at the time of their delivery. Like `drain()`, it rejects after 10,000 rounds, counting each stop.
    */
   advance(ms: number): Promise<void> {
     if (!Number.isFinite(ms) || ms < 0) {
@@ -293,14 +309,15 @@ export class MemoryQueue extends Adapter(Queue) {
     }
     return this.#enqueue(async () => {
       const target = this.#now + ms;
+      const budget = { left: MAX_ROUNDS };
       for (;;) {
-        await this.#settle();
+        await this.#settle(budget);
         const next = this.#nextDue();
         if (next === undefined || next > target) break;
         this.#now = next;
       }
       this.#now = target;
-      await this.#settle();
+      await this.#settle(budget);
     });
   }
 
@@ -308,6 +325,17 @@ export class MemoryQueue extends Adapter(Queue) {
   override async stop(): Promise<void> {
     await this.#tail;
     this.#subs.clear();
+    this.#state = 'stopped';
+  }
+
+  /** The same words `RedisQueue` uses, so a test of a call before `start()` reads alike over either. */
+  #assertReady(operation: string): void {
+    if (this.#state === 'ready') return;
+    throw new Error(
+      this.#state === 'idle'
+        ? `queue: not started. Call and await start() before ${operation}().`
+        : `queue: stop() was called. Call start() again before ${operation}().`,
+    );
   }
 
   #topic(name: string): Topic {
@@ -372,8 +400,14 @@ export class MemoryQueue extends Adapter(Queue) {
     return next;
   }
 
-  async #settle(): Promise<void> {
+  async #settle(budget: { left: number }): Promise<void> {
     for (;;) {
+      budget.left -= 1;
+      if (budget.left < 0) {
+        throw new Error(
+          `memory queue: drain did not settle after ${MAX_ROUNDS} rounds. A handler that keeps retrying with no delay, such as one that always returns { retryInMs: 0 }, is the likely cause.`,
+        );
+      }
       this.#promote();
       let ran = false;
       await Promise.all(
@@ -556,18 +590,38 @@ export class MemoryQueue extends Adapter(Queue) {
   }
 }
 
-function cursorFor(
-  topic: Topic,
+/**
+ * The id a new group starts after, or `undefined` for 'earliest' and 'now'.
+ * An id that XGROUP CREATE would refuse rejects here.
+ */
+function startAfterOf(
   startFrom: QueueStartFrom | undefined,
-): number {
-  if (startFrom === undefined || startFrom === 'earliest') return 0;
-  if (startFrom === 'now') return topic.entries.length;
+): string | undefined {
+  if (startFrom === undefined || typeof startFrom === 'string')
+    return undefined;
   const after =
     'afterTimestampMs' in startFrom
       ? `${startFrom.afterTimestampMs}-0`
       : startFrom.afterStreamId;
+  if (!STREAM_ID.test(after)) {
+    throw new Error(
+      'ERR Invalid stream ID specified as stream command argument',
+    );
+  }
+  return after;
+}
+
+function cursorFor(
+  topic: Topic,
+  startFrom: QueueStartFrom | undefined,
+  startAfter: string | undefined,
+): number {
+  if (startFrom === undefined || startFrom === 'earliest') return 0;
+  if (startFrom === 'now' || startAfter === undefined) {
+    return topic.entries.length;
+  }
   const index = topic.entries.findIndex(
-    (entry) => compareIds(entry.id, after) > 0,
+    (entry) => compareIds(entry.id, startAfter) > 0,
   );
   return index === -1 ? topic.entries.length : index;
 }

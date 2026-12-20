@@ -94,6 +94,7 @@ describe('maxDeliveries', () => {
 describe('Queue', () => {
   it('runs a handler through the port', async () => {
     const queue = new MemoryQueue({ deliver: 'onPublish' });
+    await queue.start();
     const seen: string[] = [];
     await queue.subscribe('jobs', {
       consumerGroup: 'billing',

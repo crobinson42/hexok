@@ -79,8 +79,6 @@ Keeps each key in the process. It limits one process, so two replicas allow twic
 | --- | --- | --- |
 | `now` | `Date.now` | The clock in milliseconds. Pass a fake to test a rule without waiting. |
 
-`fullAt(key)` returns when a key's bucket is full again on that clock, or `undefined` for a key that holds nothing. Use it to compare an adapter with this one.
-
 It deletes a key when a read finds its bucket full again, and sweeps the rest every 1000 takes. Memory grows with the number of keys in use, not the number ever seen.
 
 ## What the port leaves to you

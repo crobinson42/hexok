@@ -292,10 +292,12 @@ describe('the window cap and the clamp', () => {
     const widest = { rate: 1, perMs: 2 ** 51, burst: 1 };
     expect(() => assertRateRule(widest)).not.toThrow();
     expect(await limiter.take('k', widest)).toEqual({ ok: true, remaining: 0 });
-    expect(limiter.fullAt('k')).toBe(time.now() + 2 ** 51);
-    expect(Number.isSafeInteger((limiter.fullAt('k') ?? 0) + 2 ** 51)).toBe(
-      true,
-    );
+    expect(await limiter.take('k', widest)).toEqual({
+      ok: false,
+      retryAfterMs: 2 ** 51,
+    });
+    time.advance(2 ** 51);
+    expect(await limiter.take('k', widest)).toEqual({ ok: true, remaining: 0 });
 
     for (const rule of [
       { rate: 1, perMs: Number.MAX_SAFE_INTEGER, burst: 1 },
@@ -345,14 +347,5 @@ describe('the window cap and the clamp', () => {
     // The wide key held 10 s. It is allowed again when what is left fits the narrow window less one token.
     time.advance(9000);
     expect(await limiter.take('k', narrow)).toEqual({ ok: true, remaining: 0 });
-  });
-
-  it('fullAt is the stored time, and undefined for a key that holds nothing', async () => {
-    const { limiter, time } = setup();
-    expect(limiter.fullAt('k')).toBeUndefined();
-    await limiter.take('k', perSecond);
-    expect(limiter.fullAt('k')).toBe(time.now() + 1000);
-    time.advance(1000);
-    expect(limiter.fullAt('k')).toBeUndefined();
   });
 });

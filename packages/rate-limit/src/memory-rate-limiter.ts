@@ -53,11 +53,6 @@ export class MemoryRateLimiter extends Adapter(RateLimiter) {
     return gcra(this.#read(key, now), now, rule).decision;
   }
 
-  /** When the key's bucket is full again, on the limiter's clock, or `undefined` for a key that holds nothing. For tests that compare adapters. */
-  fullAt(key: string): number | undefined {
-    return this.#read(key, this.#now());
-  }
-
   async reset(key: string): Promise<void> {
     this.#full.delete(key);
   }

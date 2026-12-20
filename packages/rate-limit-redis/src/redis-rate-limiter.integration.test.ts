@@ -404,12 +404,21 @@ describe.each(targets)('RedisRateLimiter on %s', (name, url) => {
         const key = track(`${prefix()}parity`);
         let now = base;
         let wroteAt = base;
+        // The reference model: what the key holds, and nothing from the adapters.
+        let held: number | undefined;
         const memory = new MemoryRateLimiter({ now: () => now });
         for (const [index, gap] of gaps.entries()) {
           const rule = steps[index] as RateRule;
           const where = `run ${run} step ${index} ${JSON.stringify(rule)}`;
           now += gap;
           const mode = index % 4 === 3 ? 'peek' : 'take';
+
+          const model = reference(held, now, rule);
+          if (mode === 'take' && model.stored !== undefined) {
+            held = model.stored;
+            wroteAt = now;
+          }
+
           const reply = (await redis.eval(
             takeScript,
             1,
@@ -419,20 +428,24 @@ describe.each(targets)('RedisRateLimiter on %s', (name, url) => {
             rule.burst,
             now,
           )) as [number, number];
-          const expected = await memory[mode]('parity', rule);
-          if (mode === 'take' && expected.ok) wroteAt = now;
           const decision =
             reply[0] === 1
               ? { ok: true, remaining: reply[1] }
               : { ok: false, retryAfterMs: reply[1] };
-          expect(decision, where).toEqual(expected);
+          expect(decision, `redis, ${where}`).toEqual(model.decision);
+          expect(
+            await memory[mode]('parity', rule),
+            `memory, ${where}`,
+          ).toEqual(model.decision);
 
           // The value in Redis is when the bucket is full again. Redis expires it by its own clock, and this run moves a fake one,
           // so a value that is not after `now` stands for a key that holds nothing.
           const raw = await redis.get(key);
           const stored =
             raw !== null && Number(raw) > now ? Number(raw) : undefined;
-          expect(stored, where).toBe(memory.fullAt('parity'));
+          expect(stored, where).toBe(
+            held !== undefined && held > now ? held : undefined,
+          );
         }
         // The TTL was set against the time of the last write, and has run down in real time since.
         const stored = await redis.get(key);
@@ -487,3 +500,37 @@ describe.each(targets)('RedisRateLimiter on %s', (name, url) => {
     },
   );
 });
+
+/**
+ * A reference model of the generic cell rate algorithm, written out so the two adapters are checked against it and not against each other.
+ * `held` is when the bucket is full again, or `undefined`. `stored` is what a take writes, and is `undefined` for a refusal.
+ */
+function reference(
+  held: number | undefined,
+  now: number,
+  rule: RateRule,
+): {
+  decision:
+    | { ok: true; remaining: number }
+    | { ok: false; retryAfterMs: number };
+  stored: number | undefined;
+} {
+  const interval = Math.ceil(rule.perMs / rule.rate);
+  const window = rule.burst * interval;
+  const tat = Math.min(Math.max(held ?? now, now), now + window);
+  const allowAt = tat + interval - window;
+  if (now < allowAt) {
+    return {
+      decision: { ok: false, retryAfterMs: allowAt - now },
+      stored: undefined,
+    };
+  }
+  const stored = tat + interval;
+  return {
+    decision: {
+      ok: true,
+      remaining: Math.floor((window - (stored - now)) / interval),
+    },
+    stored,
+  };
+}

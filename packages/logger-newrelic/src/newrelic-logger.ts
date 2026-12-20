@@ -29,18 +29,31 @@ function attributes(
 export class NewRelicLogger extends Adapter(Logger) {
   readonly #client: NewRelicLike;
   readonly #bindings: LogFields;
+  readonly #minLevel: 'warn' | 'error';
 
-  constructor(config: { client: NewRelicLike; bindings?: LogFields }) {
+  constructor(config: {
+    client: NewRelicLike;
+    bindings?: LogFields;
+    /** `'error'`, the default, calls `noticeError` for `error` only. `'warn'` calls it for `warn` too. */
+    minLevel?: 'warn' | 'error';
+  }) {
     super();
     this.#client = config.client;
     this.#bindings = config.bindings ?? {};
+    this.#minLevel = config.minLevel ?? 'error';
   }
 
   debug(_message: string, _fields?: LogFields): void {}
 
   info(_message: string, _fields?: LogFields): void {}
 
-  warn(_message: string, _fields?: LogFields): void {}
+  warn(message: string, fields?: LogFields): void {
+    if (this.#minLevel !== 'warn') return;
+    this.#client.noticeError(
+      message,
+      attributes({ ...this.#bindings, ...fields }),
+    );
+  }
 
   error(messageOrError: string | Error, fields?: LogFields): void {
     this.#client.noticeError(
@@ -53,6 +66,7 @@ export class NewRelicLogger extends Adapter(Logger) {
     return new NewRelicLogger({
       client: this.#client,
       bindings: { ...this.#bindings, ...bindings },
+      minLevel: this.#minLevel,
     });
   }
 }

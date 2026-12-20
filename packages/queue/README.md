@@ -39,6 +39,8 @@ await queue.advance(5_000); // the clock moves, and the entry is delivered
 | `visibilityMs` | 30,000 | How long after a `'retry'` or a throw the entry is delivered again on the clock. |
 | `now` | 0 | The clock's start, in milliseconds. |
 
+- Within one `drain()` round, each subscribed group's ready entries go to their handlers at the same time, and up to `concurrency` of one subscription's do, as on Redis. Groups do not take turns like a FIFO fake, so a race between two groups, such as two projections that write the same row, shows up in a test.
+- A test that expects a retried entry to settle calls `advance(ms)` past the retry delay, a `{ retryInMs }` or `visibilityMs`. `drain()` does not move the clock, so it leaves the entry waiting.
 - There is no timer. Time is the `now` clock, and only `advance(ms)` moves it. `advance` stops at each time a delayed entry or a retry comes due, and drains there. `drain()` delivers every entry that is ready now, and a `'retry'` is ready again `visibilityMs` later. A handler that returns `{ retryInMs: 0 }` every time makes an entry that is ready at once, again and again. `drain()` and `advance()` stop after 10,000 rounds and reject with `memory queue: drain did not settle after 10000 rounds`.
 - Like `RedisQueue`, it needs `await queue.start()`. `publish` and `subscribe` reject before `start()` and after `stop()` with `queue: not started. Call and await start() before publish().` and `queue: stop() was called. Call start() again before publish().`
 - A `startFrom` id that Redis would refuse, such as `{ afterStreamId: 'garbage' }`, rejects `subscribe`.

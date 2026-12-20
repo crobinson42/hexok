@@ -11,4 +11,26 @@ const logger = new SentryLogger({ client: Sentry as unknown as SentryLike });
 logger.error(new Error('failed'), { requestId: '1' });
 ```
 
-`error(Error)` calls `captureException(err, { extra })`. A string `error` and `warn` call `captureMessage(message, { level, extra })`. `debug` and `info` make no call. `child` returns a new logger over the same client. There is no `minLevel`.
+`error(Error)` calls `captureException(err, { extra })`. A string `error` and `warn` call `captureMessage(message, { level, extra })`. `debug` and `info` make no call. `child` returns a new logger over the same client. `minLevel` is `'warn'` by default. With `'error'`, `warn` makes no call, and a child keeps it.
+
+## Sentry Logs
+
+`SentryLogsLogger` sends `info`, `warn`, and `error` lines to Sentry Logs, and `SentryLogger` sends issues. They can sit side by side, for example in a `TeeLogger`. Its client is structural, so the package never imports the SDK, and `Sentry.logger` from `@sentry/node` 11 fits.
+
+```ts
+import * as Sentry from '@sentry/node';
+import { SentryLogsLogger } from '@hexok/logger-sentry';
+
+const logs = new SentryLogsLogger({ client: Sentry.logger, minLevel: 'info' });
+```
+
+`minLevel` is `'info'` by default, and can be `'warn'` or `'error'`. `debug` is never sent. The attributes are the bindings, then the fields, so a field wins. Each value becomes an attribute like this:
+
+- A string, a boolean, and a finite number pass as they are.
+- An array of those passes as it is.
+- `undefined` is dropped.
+- An `Error` is `name: message`.
+- A `bigint` is its string.
+- Anything else is JSON text, because Sentry reads an object with a `value` key as a typed attribute. An `Error` inside it is normalized with `normalizeFields`, so it holds no other own property. A value JSON cannot hold is `[unserializable]`.
+
+`error(Error)` sends the message of the error and sets the `error.type` attribute to its name, after the fields. Wrap the logger in `RedactingLogger` from `@hexok/logger` to apply a policy before anything reaches Sentry. Sentry's own `beforeSendLog` hook can scrub text.

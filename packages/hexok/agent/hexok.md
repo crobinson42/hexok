@@ -27,7 +27,7 @@ Each package's README is its docs page. A row's cue says when to propose the ins
 | `@hexok/broadcast` | `@hexok/broadcast-redis` | Fan-out to every running instance, at most once. Not durable. |
 | `@hexok/email` | `@hexok/email-resend`, `@hexok/email-mailgun` | Sending mail through an `EmailSender` port. |
 | `@hexok/sms` | `@hexok/sms-twilio` | Sending text messages through an `SmsSender` port. |
-| `@hexok/logger` | `@hexok/logger-sentry`, `@hexok/logger-newrelic` | A `Logger` port, in-process adapters, and error shippers. |
+| `@hexok/logger` | `@hexok/logger-sentry`, `@hexok/logger-newrelic` | A `Logger` port, in-process adapters, a redacting wrapper, and error and log shippers. |
 | `@hexok/quarantine` | | Parking a failed outbound attempt for a later look. |
 | `@hexok/schedule-coordinator` | `@hexok/schedule-coordinator-redis` | Cron jobs that run once across many instances. |
 | `@hexok/auth` | `@hexok/auth-redis` (sessions), `@hexok/auth-jose` (signed tokens) | Proving a credential and resolving the app's own actor. The app owns users, roles, and tenants. |

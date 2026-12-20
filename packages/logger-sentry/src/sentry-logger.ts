@@ -25,11 +25,18 @@ export interface SentryLike {
 export class SentryLogger extends Adapter(Logger) {
   readonly #client: SentryLike;
   readonly #bindings: LogFields;
+  readonly #minLevel: 'warn' | 'error';
 
-  constructor(config: { client: SentryLike; bindings?: LogFields }) {
+  constructor(config: {
+    client: SentryLike;
+    bindings?: LogFields;
+    /** `'warn'`, the default, sends `warn` and `error`. `'error'` sends `error` only. */
+    minLevel?: 'warn' | 'error';
+  }) {
     super();
     this.#client = config.client;
     this.#bindings = config.bindings ?? {};
+    this.#minLevel = config.minLevel ?? 'warn';
   }
 
   debug(_message: string, _fields?: LogFields): void {}
@@ -37,6 +44,7 @@ export class SentryLogger extends Adapter(Logger) {
   info(_message: string, _fields?: LogFields): void {}
 
   warn(message: string, fields?: LogFields): void {
+    if (this.#minLevel === 'error') return;
     this.#client.captureMessage(message, {
       level: 'warning',
       extra: { ...this.#bindings, ...fields },
@@ -56,6 +64,7 @@ export class SentryLogger extends Adapter(Logger) {
     return new SentryLogger({
       client: this.#client,
       bindings: { ...this.#bindings, ...bindings },
+      minLevel: this.#minLevel,
     });
   }
 }

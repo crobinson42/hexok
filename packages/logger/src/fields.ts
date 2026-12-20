@@ -1,7 +1,13 @@
 import type { LogFields } from './logger.js';
 import { isError, normalizeError } from './normalize-error.js';
 
+/** What a walk puts in place of an `Error`. */
+export type ErrorVisitor = (error: Error) => unknown;
+
 const reserved = new Set(['time', 'level', 'message']);
+
+/** Plain objects and arrays nest this deep below `fields`. A container below that becomes `'[Truncated]'`. */
+const MAX_DEPTH = 64;
 
 /** Shallow-merge bindings with per-call fields. Call fields win. Reserved keys are dropped. */
 export function mergeFields(
@@ -19,13 +25,24 @@ export function mergeFields(
  * `fields` with every `Error` replaced by its `normalizeError` form, at any
  * depth in plain objects and arrays. Class instances, `Date`, and `Map` pass
  * through, so their own serialization still applies. A plain object or array
- * that contains itself becomes `'[Circular]'` at the point of the repeat.
+ * that contains itself becomes `'[Circular]'` at the point of the repeat. One
+ * nested 64 levels below `fields` becomes `'[Truncated]'`, so a log call does
+ * not throw or grow for its input.
  *
  * A container that holds no `Error` and no cycle is returned as it is, not
  * copied. A copy has string keys only.
  */
 export function normalizeFields(fields: LogFields): LogFields {
-  return walk(fields, undefined) as LogFields;
+  return walkFields(fields, normalizeError);
+}
+
+/**
+ * `fields` with `visit(error)` in place of every `Error`, by the same rules as
+ * {@link normalizeFields}: plain objects and arrays, copy on write, a cycle
+ * as `'[Circular]'`, a container 64 levels down as `'[Truncated]'`.
+ */
+export function walkFields(fields: LogFields, visit: ErrorVisitor): LogFields {
+  return walk(fields, undefined, visit, 0) as LogFields;
 }
 
 /**
@@ -33,19 +50,31 @@ export function normalizeFields(fields: LogFields): LogFields {
  * when a container first meets a container or an `Error` inside it, so fields
  * of scalars never allocate it.
  */
-function walk(value: unknown, path: Set<object> | undefined): unknown {
+function walk(
+  value: unknown,
+  path: Set<object> | undefined,
+  visit: ErrorVisitor,
+  depth: number,
+): unknown {
   if (typeof value !== 'object' || value === null) return value;
-  if (isError(value)) return normalizeError(value);
-  if (Array.isArray(value)) return walkArray(value, path);
-  if (!isPlainObject(value)) return value;
-  return walkObject(value as Record<string, unknown>, path);
+  if (isError(value)) return visit(value);
+  const container = Array.isArray(value) || isPlainObject(value);
+  if (!container) return value;
+  if (depth >= MAX_DEPTH) return '[Truncated]';
+  if (Array.isArray(value)) return walkArray(value, path, visit, depth);
+  return walkObject(value as Record<string, unknown>, path, visit, depth);
 }
 
 function isNested(value: unknown): boolean {
   return typeof value === 'object' && value !== null;
 }
 
-function walkArray(items: unknown[], path: Set<object> | undefined): unknown {
+function walkArray(
+  items: unknown[],
+  path: Set<object> | undefined,
+  visit: ErrorVisitor,
+  depth: number,
+): unknown {
   if (path?.has(items)) return '[Circular]';
   let seen = path;
   let copy: unknown[] | undefined;
@@ -55,7 +84,7 @@ function walkArray(items: unknown[], path: Set<object> | undefined): unknown {
     if (isNested(item)) {
       seen ??= new Set();
       seen.add(items);
-      next = walk(item, seen);
+      next = walk(item, seen, visit, depth + 1);
     }
     if (!Object.is(next, item) && copy === undefined) copy = items.slice(0, i);
     if (copy !== undefined) copy.push(next);
@@ -67,6 +96,8 @@ function walkArray(items: unknown[], path: Set<object> | undefined): unknown {
 function walkObject(
   object: Record<string, unknown>,
   path: Set<object> | undefined,
+  visit: ErrorVisitor,
+  depth: number,
 ): unknown {
   if (path?.has(object)) return '[Circular]';
   let seen = path;
@@ -79,7 +110,7 @@ function walkObject(
     if (isNested(item)) {
       seen ??= new Set();
       seen.add(object);
-      next = walk(item, seen);
+      next = walk(item, seen, visit, depth + 1);
     }
     if (!Object.is(next, item) && copy === undefined) {
       copy = {};

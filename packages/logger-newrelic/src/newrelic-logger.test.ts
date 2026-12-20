@@ -21,4 +21,19 @@ describe('NewRelicLogger', () => {
       [error, { region: 'us' }],
     ]);
   });
+
+  it("minLevel 'warn' calls noticeError for warn, and a child keeps it", () => {
+    const calls: unknown[][] = [];
+    const client: NewRelicLike = {
+      noticeError(error, customAttributes) {
+        calls.push([error, customAttributes]);
+      },
+    };
+    const logger = new NewRelicLogger({ client, minLevel: 'warn' }).child({
+      region: 'us',
+    });
+    logger.info('i');
+    logger.warn('slow', { ms: 900 });
+    expect(calls).toEqual([['slow', { region: 'us', ms: 900 }]]);
+  });
 });

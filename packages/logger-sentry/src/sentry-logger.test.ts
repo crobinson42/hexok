@@ -50,4 +50,19 @@ describe('SentryLogger', () => {
       extra: { component: 'api', requestId: 'r' },
     });
   });
+
+  it("minLevel 'error' sends no warn, and a child keeps it", () => {
+    const { client, calls } = fake();
+    const logger = new SentryLogger({ client, minLevel: 'error' });
+    logger.warn('quiet');
+    logger.child({ a: 1 }).warn('quiet too');
+    logger.error('loud');
+    expect(calls.map((call) => call.args[0])).toEqual(['loud']);
+  });
+
+  it("minLevel 'warn' sends warn, as it does with no minLevel", () => {
+    const { client, calls } = fake();
+    new SentryLogger({ client, minLevel: 'warn' }).warn('careful');
+    expect(calls).toHaveLength(1);
+  });
 });

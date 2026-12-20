@@ -251,8 +251,8 @@ The key patterns follow `keyPrefix` and `delayedPrefix`. Scripts run with this u
 | The doorbell | `+xread +xrevrange` |
 | Consumer removal script, in `stop()`, `unsubscribe()`, and `maintain()` | `+eval +exists +xinfo\|groups +xinfo\|consumers +xpending +xgroup\|delconsumer` |
 | The script that acks entries gone from the stream, on Redis 6.2 | `+eval +xpending +xrange +xack` |
-| `maintain()` | `+scan +xinfo\|stream +xinfo\|groups +xinfo\|consumers`, and `+xtrim` with `retentionMs` |
-| `maintain()` group and stream scripts | `+eval +exists +xinfo\|groups +xinfo\|stream +xgroup\|destroy +time +del` |
+| `maintain()` | `+scan +xinfo\|stream +xinfo\|groups +xinfo\|consumers`, `+xtrim` with `retentionMs`, and `+xrange` with `dropIdleGroups` |
+| `maintain()` group and stream scripts | `+eval +exists +xinfo\|groups +xinfo\|stream +xgroup\|destroy +xrange +time +del` |
 
 A process with one role can drop the rest. `maintain()` is the only user of `+scan`, `+del`, `+xinfo|stream`, and `+xgroup|destroy`.
 
@@ -311,16 +311,16 @@ A parked record's `context` is `{ adapter: 'redis' }`. A `publish()` that reject
 The queue cleans itself, so no topic needs `maintain()`. Use it to remove abandoned groups and streams, or to see what is stuck. It scans the key prefix.
 
 - `dryRun` defaults to true and does not write. The report lists what a real run would do.
-- `retentionMs` trims each stream in the run to that age, finished or not. It ignores the topic's `keepUnfinishedFor`. Unset, `maintain()` does not trim.
+- `retentionMs` trims each stream in the run to that age, finished or not. It trims past unfinished entries, so it breaks the topic's `keepUnfinishedFor` promise. Unset, `maintain()` does not trim.
 - `idleConsumerMs` removes `hexok:` consumers idle that long that own no pending entries. A consumer of another client is never removed. A subscribed queue already removes those idle for an hour on its own topics.
-- `dropIdleGroups` destroys a group only when it has no consumers, no pending entries, and a last-delivered id older than `idleMs`. That drops the cursor.
+- `dropIdleGroups` destroys a group only when it has no consumers, no pending entries, no entry after its last-delivered id, and a last-delivered id older than `idleMs`. A group whose workers are down keeps its unread backlog, and the report lists it in `skipped` with the reason `unread-entries` and its `group`, in a dry run too. A group that never delivered is skipped with `never-delivered` and its `group`. That drops the cursor.
 - `dropIdleStreams` deletes a key only when it has no groups and its last id is older than `idleMs`.
 - `0-0` is never treated as old.
 - `topics` limits the run to those topics instead of a scan.
 
 The report lists what was trimmed, removed, destroyed, and deleted. `trimmed` lists a topic only when the trim removed entries. A dry run lists a topic whose first entry is older than `retentionMs`, and the real trim may remove nothing from it. It lists `stuck` groups whose pending entries have no consumer, or belong to an idle consumer. It lists `skipped` keys with a reason.
 
-`maintain()` decides from `XINFO`, and Redis can change before it acts. Each removal is one Lua script that checks again and acts in one step. A consumer is removed only while `XPENDING` shows it owns no entry. A group is destroyed only while it has no consumers and nothing pending. A stream is deleted only while it has no groups and its last id is still old, measured on the Redis clock. What a script keeps, and what another run removed first, is not reported as removed, destroyed, or deleted, and is not logged. `unsubscribe()` and `stop()` use the same consumer script. A consumer kept with pending entries, such as one that returned `'retry'`, is left for `XAUTOCLAIM` or a later `maintain()`.
+`maintain()` decides from `XINFO`, and Redis can change before it acts. Each removal is one Lua script that checks again and acts in one step. A consumer is removed only while `XPENDING` shows it owns no entry. A group is destroyed only while it has no consumers, nothing pending, and no entry after its last-delivered id. A stream is deleted only while it has no groups and its last id is still old, measured on the Redis clock. What a script keeps, and what another run removed first, is not reported as removed, destroyed, or deleted, and is not logged. `unsubscribe()` and `stop()` use the same consumer script. A consumer kept with pending entries, such as one that returned `'retry'`, is left for `XAUTOCLAIM` or a later `maintain()`.
 
 `stop()` interrupts `maintain()`, which then rejects with the `LifecycleError` code.
 
@@ -329,7 +329,7 @@ The report lists what was trimmed, removed, destroyed, and deleted. `trimmed` li
 1. Add `keepUnfinishedFor` to every `new RedisQueue`. Remove `retentionMs` and `trim`, which now throw.
 2. Remove a `maxLen` that only made room for finished messages. 3.x capped every topic at 10,000. 4.0 has no cap unless you set one.
 3. For a restricted Redis user, add `+hget +hset +zremrangebyscore`, and give a user that only publishes the rules of the cleanup script. Without them, messages are still delivered, but nothing is removed, and an error is logged.
-4. Remove a `maintain({ retentionMs })` cron. It deletes messages that are not finished.
+4. Remove a `maintain({ retentionMs })` cron. It trims past unfinished messages, so it breaks `keepUnfinishedFor`.
 
 Deploy processes in any order. 3.x and 4.0 read each other's messages. Until the last 3.x process that publishes or subscribes to a topic is gone, its 3.x limits still apply there.
 

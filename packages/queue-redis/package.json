@@ -1,6 +1,6 @@
 {
   "name": "@hexok/queue-redis",
-  "version": "4.0.2",
+  "version": "4.1.0",
   "description": "Redis Streams adapter for the hexok Queue port.",
   "type": "module",
   "license": "MIT",

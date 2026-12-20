@@ -1,5 +1,16 @@
 # @hexok/auth-jose
 
+## 0.2.0
+
+### Minor Changes
+
+- [#93](https://github.com/crobinson42/hexok/pull/93) [`c0425e7`](https://github.com/crobinson42/hexok/commit/c0425e70b3c62bdc94597b4c6d1470fb4f1aa3c6) Thanks [@crobinson42](https://github.com/crobinson42)! - The `@hexok/auth` range is now `^0.2.0`, because `@hexok/auth` 0.2.0 changes `MemorySessionStore` and a 0.x minor is outside the old `^0.1` range. `JoseSessionToken` does not change. Upgrade `@hexok/auth-jose` together with `@hexok/auth` 0.2.0.
+
+### Patch Changes
+
+- Updated dependencies [[`c0425e7`](https://github.com/crobinson42/hexok/commit/c0425e70b3c62bdc94597b4c6d1470fb4f1aa3c6)]:
+  - @hexok/auth@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes

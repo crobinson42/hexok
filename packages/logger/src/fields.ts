@@ -1,6 +1,9 @@
 import type { LogFields } from './logger.js';
 import { isError, normalizeError } from './normalize-error.js';
 
+/** What a walk puts in place of an `Error`. */
+export type ErrorVisitor = (error: Error) => unknown;
+
 const reserved = new Set(['time', 'level', 'message']);
 
 /** Shallow-merge bindings with per-call fields. Call fields win. Reserved keys are dropped. */
@@ -25,7 +28,16 @@ export function mergeFields(
  * copied. A copy has string keys only.
  */
 export function normalizeFields(fields: LogFields): LogFields {
-  return walk(fields, undefined) as LogFields;
+  return walkFields(fields, normalizeError);
+}
+
+/**
+ * `fields` with `visit(error)` in place of every `Error`, by the same rules as
+ * {@link normalizeFields}: plain objects and arrays, copy on write, a cycle
+ * as `'[Circular]'`.
+ */
+export function walkFields(fields: LogFields, visit: ErrorVisitor): LogFields {
+  return walk(fields, undefined, visit) as LogFields;
 }
 
 /**
@@ -33,19 +45,27 @@ export function normalizeFields(fields: LogFields): LogFields {
  * when a container first meets a container or an `Error` inside it, so fields
  * of scalars never allocate it.
  */
-function walk(value: unknown, path: Set<object> | undefined): unknown {
+function walk(
+  value: unknown,
+  path: Set<object> | undefined,
+  visit: ErrorVisitor,
+): unknown {
   if (typeof value !== 'object' || value === null) return value;
-  if (isError(value)) return normalizeError(value);
-  if (Array.isArray(value)) return walkArray(value, path);
+  if (isError(value)) return visit(value);
+  if (Array.isArray(value)) return walkArray(value, path, visit);
   if (!isPlainObject(value)) return value;
-  return walkObject(value as Record<string, unknown>, path);
+  return walkObject(value as Record<string, unknown>, path, visit);
 }
 
 function isNested(value: unknown): boolean {
   return typeof value === 'object' && value !== null;
 }
 
-function walkArray(items: unknown[], path: Set<object> | undefined): unknown {
+function walkArray(
+  items: unknown[],
+  path: Set<object> | undefined,
+  visit: ErrorVisitor,
+): unknown {
   if (path?.has(items)) return '[Circular]';
   let seen = path;
   let copy: unknown[] | undefined;
@@ -55,7 +75,7 @@ function walkArray(items: unknown[], path: Set<object> | undefined): unknown {
     if (isNested(item)) {
       seen ??= new Set();
       seen.add(items);
-      next = walk(item, seen);
+      next = walk(item, seen, visit);
     }
     if (!Object.is(next, item) && copy === undefined) copy = items.slice(0, i);
     if (copy !== undefined) copy.push(next);
@@ -67,6 +87,7 @@ function walkArray(items: unknown[], path: Set<object> | undefined): unknown {
 function walkObject(
   object: Record<string, unknown>,
   path: Set<object> | undefined,
+  visit: ErrorVisitor,
 ): unknown {
   if (path?.has(object)) return '[Circular]';
   let seen = path;
@@ -79,7 +100,7 @@ function walkObject(
     if (isNested(item)) {
       seen ??= new Set();
       seen.add(object);
-      next = walk(item, seen);
+      next = walk(item, seen, visit);
     }
     if (!Object.is(next, item) && copy === undefined) {
       copy = {};

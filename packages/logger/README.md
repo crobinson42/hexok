@@ -35,6 +35,39 @@ It drops every other own property. Libraries put the data a request carried on t
 
 The walk goes through plain objects and arrays only. A class instance, a `Date`, and a `Map` pass through, so their own `toJSON` or serialization still applies. An `Error` inside a class instance is written as that instance serializes it, which for an `Error` property is `{}` or its own properties. A plain object or array that holds an `Error` is copied, and the copy has string keys only. One that holds no `Error` is passed on as it is. A plain object or array that contains itself is written as `'[Circular]'` at the repeat.
 
-Normalization does not redact. An error `message` can still quote data, and so can a `cause` message and a field value. Redaction is the application's job.
+Normalization does not redact. An error `message` can still quote data, and so can a `cause` message and a field value. See [Redaction](#redaction).
 
 `@hexok/logger-sentry` and `@hexok/logger-newrelic` pass the `Error` object itself to the vendor SDK. The SDK decides what to send, and the rules above do not apply to it.
+
+## Redaction
+
+`RedactingLogger` applies the application's policy to a log call before its sink sees it. hexok walks. The application decides.
+
+```ts
+import { JsonLineLogger, RedactingLogger, type Redact } from '@hexok/logger';
+
+const redact: Redact = {
+  error: (error) => (error.name.startsWith('Mongo') ? 'message withheld' : undefined),
+};
+const logger = new RedactingLogger({ sink: new JsonLineLogger(), redact });
+```
+
+`redact.error(error)` is called once for each original `Error` in a log call, outermost first, with the `Error` as it was thrown. Its own properties are there to read, such as a driver's `keyValue`. It returns:
+
+- `undefined`, or the same `Error`, to keep it.
+- A string, for the same error with that message. hexok builds the copy.
+- An `Error`, which replaces the original outright. hexok does not call the callback for it, and still walks its `cause` and `errors`.
+
+A copy is a plain `Error`, or an `AggregateError` when the original is one. It has the original `name`, the new message, the original stack frames under a header that holds the new message, the redacted `cause` or `errors`, and the safe `code` of `normalizeError`. It has no other own property, and it is not an instance of a subclass. A replacement is returned as it is, with its own properties, unless its `cause` or `errors` needed redaction. hexok then copies it, and the copy keeps the safe `code` only. A cause or member that is not an `Error` is left out of a copy. An error returns as the same object when nothing below it changed. The input is never changed. A throw from the callback reaches the caller of the log method.
+
+hexok walks:
+
+- the `Error` passed to `error()`, and its `cause`, and the members of an `AggregateError`, at any depth, with a guard against a cycle;
+- every `Error` in the fields of every level, at any depth in plain objects and arrays, copying only what changed, with `'[Circular]'` where a container repeats;
+- child bindings, once, when `child()` makes the logger.
+
+An `Error` stays an `Error` after redaction, because the sinks normalize it and `SentryLogger` sends the object itself.
+
+hexok does not walk a class instance, a `Map`, or a `Date`. An `Error` inside one passes through as that value serializes it. It does not redact a string. A message logged as text, and a field that holds text, are the application's to keep clean. Log the error itself, so the policy can see it. There is no `text` callback.
+
+The cost grows with the number of errors in a call and the length of their `cause` chains, because the callback runs for each one, and a chain has no depth limit. `redactError(error, redact)` and `redactFields(fields, redact)` apply the same policy outside a logger, such as in a Sentry `beforeSend` hook.

@@ -355,6 +355,6 @@ The Redis format is the same as in 2.x. Stream entries carry `payload`, and `sen
 
 Deploy processes in any order. Until the last 2.x process that publishes or subscribes to a topic is gone, 2.x trimming still applies there, whether or not every group finished the entries. A 2.x process caps the stream near 10,000 entries and removes entries older than its `retentionMs`, a day by default. A 2.x process that promotes a retry replacement drops its `retries` count, so the count restarts at 0.
 
-After the last 2.x process is gone, a 4.x process that subscribes removes the dead 2.x consumers once they have been idle for an hour and own no pending entry. Nothing needs to run. It does this only for a topic that a 4.x process has published to, because that publish saves the topic's `keepUnfinishedFor`. For any other topic, run `maintain({ idleConsumerMs })`.
+After the last 2.x process is gone, a 4.x process that subscribes removes the dead 2.x consumers once they have been idle for an hour and own no pending entry. Nothing needs to run. It does this only for a topic that a 4.x process has published to, because that publish saves the topic's `keepUnfinishedFor`. For any other topic, run `maintain({ idleConsumerMs, dryRun: false })`. A run with the default `dryRun: true` first shows what it would remove.
 
 Before a rollback to 2.x, let the backlog drain. A 2.x process trims a topic to its own `maxLen` and age, so it deletes messages that wait past them.

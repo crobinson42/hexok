@@ -342,3 +342,19 @@ The report lists what was trimmed, removed, destroyed, and deleted. `trimmed` li
 Deploy processes in any order. 3.x and 4.0 read each other's messages. Until the last 3.x process that publishes or subscribes to a topic is gone, its 3.x limits still apply there.
 
 Before a rollback to 3.x, let the backlog drain. A 3.x process trims a topic to its own `maxLen` and age, so it deletes messages that wait past them.
+
+## Upgrade from 2.x
+
+Go straight to 4.x. You do not need to stop at 3.x. Make the changes in [Upgrade from 3.x](#upgrade-from-3x), and these from 3.0 and 3.1:
+
+1. For a restricted Redis user, add `+xread +xrevrange` before you deploy, or `subscribe()` fails with `NOPERM`. A user with the 2.1 rules also needs `+hget +hset +zremrangebyscore`. A user that only publishes needs the rules of the cleanup script. See [Redis ACL](#redis-acl).
+2. Check alert rules and log queries. A doorbell connection error carries `adapter` and `connection: 'blocking'`, without `topic` or `group`. The back-pressure log carries `topic` and no `group`. A failed promote script carries `topic` when one topic's keys failed, and neither `topic` nor `group` when the whole script failed.
+3. Without a `logger`, warnings and errors go to the console. 2.x printed nothing. Pass a `NoopLogger` from `@hexok/logger` to keep it quiet.
+
+The Redis format is the same as in 2.x. Stream entries carry `payload`, and `sensitive` and `group` when set. Delayed members keep their shape. 4.x keeps existing groups and their positions. An entry pending on a 2.x consumer is claimed after `visibilityMs`, and its delivery count carries over. A retry that 2.x scheduled is delivered, with `message.retries` at 0.
+
+Deploy processes in any order. Until the last 2.x process that publishes or subscribes to a topic is gone, 2.x trimming still applies there, whether or not every group finished the entries. A 2.x process caps the stream near 10,000 entries and removes entries older than its `retentionMs`, a day by default. A 2.x process that promotes a retry replacement drops its `retries` count, so the count restarts at 0.
+
+After the last 2.x process is gone, a 4.x process that subscribes removes the dead 2.x consumers once they have been idle for an hour and own no pending entry. Nothing needs to run. It does this only for a topic that a 4.x process has published to, because that publish saves the topic's `keepUnfinishedFor`. For any other topic, run `maintain({ idleConsumerMs, dryRun: false })`. A run with the default `dryRun: true` first shows what it would remove.
+
+Before a rollback to 2.x, let the backlog drain. A 2.x process trims a topic to its own `maxLen` and age, so it deletes messages that wait past them.

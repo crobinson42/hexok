@@ -1,5 +1,11 @@
 # @hexok/queue-redis
 
+## 4.2.1
+
+### Patch Changes
+
+- [#101](https://github.com/crobinson42/hexok/pull/101) [`dd90736`](https://github.com/crobinson42/hexok/commit/dd907367194592813532ea709394585f28c4b705) Thanks [@crobinson42](https://github.com/crobinson42)! - The README says how to upgrade from 2.x.
+
 ## 4.2.0
 
 ### Minor Changes

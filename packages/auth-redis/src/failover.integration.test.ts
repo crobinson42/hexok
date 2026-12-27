@@ -1,6 +1,8 @@
+import type { TypedCodeRules } from '@hexok/auth';
 import { describeFailover, until } from '@hexok/test-redis';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
+import { RedisOneTimeCodes } from './redis-one-time-codes.js';
 import { RedisSessionStore } from './redis-session-store.js';
 
 describeFailover('RedisSessionStore', (context) => {
@@ -52,5 +54,44 @@ describeFailover('RedisSessionStore', (context) => {
     context.nextCheck();
     await until(() => context.redis.leftBehind === 0);
     expect(await before.resolve(id)).toMatchObject({ ok: true, value: ada });
+  });
+});
+
+describeFailover('RedisOneTimeCodes', (context) => {
+  const rules: TypedCodeRules = {
+    purpose: 'sign-in',
+    format: { digits: 6 },
+    lifetimeMs: 60_000,
+    tries: 5,
+    resend: { waitMs: 0, max: 3 },
+    failures: { max: 10, perMs: 60_000 },
+  };
+  let codes: RedisOneTimeCodes | undefined;
+
+  afterEach(async () => {
+    await codes?.stop();
+    codes = undefined;
+  });
+
+  it('issues and spends a code on the new primary', async () => {
+    const { host, port } = context.redis.proxy;
+    codes = new RedisOneTimeCodes({
+      redis: { host, port },
+      secret: 'a-test-secret-of-at-least-32-characters',
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+    });
+    await codes.start();
+    await context.redis.failOver();
+    const issued = await codes.issue('ada', rules);
+    if (!issued.ok) throw new Error(issued.code);
+    const { challenge, code } = issued.value;
+    expect(await codes.check(challenge, code, rules)).toMatchObject({
+      ok: true,
+      value: { subject: 'ada' },
+    });
+    expect(await codes.check(challenge, code, rules)).toMatchObject({
+      ok: false,
+      code: 'invalid',
+    });
   });
 });

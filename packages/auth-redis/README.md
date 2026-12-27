@@ -1,8 +1,8 @@
 # @hexok/auth-redis
 
-Redis sessions for the `SessionStore` port of `@hexok/auth`. Install with `npm i @hexok/auth @hexok/auth-redis ioredis`. Connections run on `@hexok/ioredis-lifecycle`.
+Redis adapters for the `SessionStore` and `OneTimeCodes` ports of `@hexok/auth`. Install with `npm i @hexok/auth @hexok/auth-redis ioredis`. Connections run on `@hexok/ioredis-lifecycle`.
 
-## Use
+## Sessions
 
 ```ts
 import { OpaqueSessionToken, Sessions, sessionConfig } from '@hexok/auth';
@@ -90,3 +90,47 @@ user default off ~* &* +@all
 ```
 
 An `off` user cannot log in, so the rules grant no connection any access.
+
+## One-time codes
+
+```ts
+import { RedisOneTimeCodes } from '@hexok/auth-redis';
+
+const codes = new RedisOneTimeCodes({
+  redis: env.REDIS_URL,
+  secret: env.ONE_TIME_CODE_SECRET,
+});
+await codes.start();
+```
+
+The port, the rules, and the refusals are in the [`@hexok/auth` README](https://crobinson42.github.io/hexok/packages/auth/).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `redis` | required | As for `RedisSessionStore`. |
+| `secret` | required | At least 32 characters, the same in every process. A new secret ends every live challenge and clears every pause. |
+| `keyPrefix` | `hexok:one-time-code:` | Every key starts with it. |
+| `logger`, `startTimeoutMs`, `stopTimeoutMs` | | As for `RedisSessionStore`. |
+
+### Keys
+
+| Key | Holds | Expires |
+| --- | --- | --- |
+| `<keyPrefix>c:<hash>` | One challenge, as a hash: the subject `s`, the code's keyed hash `h`, tries `t`, resends `r`, the last send `a`, and the end `e`. | At the end of its lifetime. |
+| `<keyPrefix>f:<hash>` | The times of one subject's wrong codes for one purpose, as a list. | `failures.perMs` after the last one. |
+
+Redis never holds a code or a challenge. It holds the subject in the challenge record until the record expires or is spent. Every write runs in one script, on the Redis clock, so racing calls cannot make more guesses than the rules allow. `resend` and `check` read the subject first, because it names the second key.
+
+Use a Redis that does not evict keys. An evicted challenge reads as `invalid`. An evicted list forgets the wrong codes of a subject.
+
+### Outages
+
+Calls wait and are sent again as they are for sessions. A call that ran and lost its reply is safe to send again, but the person may need a new code: a second `check` of a spent code is `invalid`, and a second `resend` can be `too-soon`. A failover can lose the newest writes, so a code spent just before it can work once more until it expires, and a wrong code can go uncounted.
+
+### ACL for one-time codes
+
+```text
+ACL SETUSER hexok-one-time-code on >CHANGE_ME resetchannels ~hexok:one-time-code:* -@all +hget +hmget +hset +hincrby +pexpire +del +lrange +rpush +ltrim +time +eval +info +client|setinfo
+```
+
+The notes on the sessions line apply here too, and so does the note on AOF and the `default` user. To run both adapters as one user, give it both key patterns and both lists of commands.

@@ -31,7 +31,7 @@ Each package's README is its docs page. A row's cue says when to propose the ins
 | `@hexok/quarantine` | | Parking a failed outbound attempt for a later look. |
 | `@hexok/rate-limit` | `@hexok/rate-limit-redis` | Limit how often a key may act, such as logins, sends, or API calls. A refusal says how long to wait. `MemoryRateLimiter` limits one process. |
 | `@hexok/schedule-coordinator` | `@hexok/schedule-coordinator-redis` | Cron jobs that run once across many instances. |
-| `@hexok/auth` | `@hexok/auth-redis` (sessions), `@hexok/auth-jose` (signed tokens) | Proving a credential and resolving the app's own actor. The app owns users, roles, and tenants. |
+| `@hexok/auth` | `@hexok/auth-redis` (sessions, one-time codes), `@hexok/auth-jose` (signed tokens) | Proving a credential and resolving the app's own actor. Sessions, and one-time codes for sign-in without a password. The app owns users, roles, and tenants. |
 | `@hexok/integration-events` | | An event that another application, deployed on its own, publishes or consumes. |
 | `@hexok/webhooks` | | Outbound webhooks: signing, safe sends, retries over `@hexok/queue`. |
 | `@hexok/ioredis-lifecycle` | | Writing your own Redis adapter. Redis adapters in this catalog already use it. |

@@ -17,14 +17,15 @@ export interface AclUser {
   refusals(): Promise<readonly AclRefusal[]>;
 }
 
-/** The rules of the first `ACL SETUSER <name> ...` line in a README. The user name and any `>password` are left out. */
+/** The rules of the first `ACL SETUSER <name> ...` line in a README, or of the line for `user`. The user name and any `>password` are left out. */
 export async function documentedAclRules(
   readme: URL,
+  user = '',
 ): Promise<readonly string[]> {
   const text = await readFile(readme, 'utf8');
   const line = text
     .split('\n')
-    .find((candidate) => candidate.startsWith('ACL SETUSER '));
+    .find((candidate) => candidate.startsWith(`ACL SETUSER ${user}`));
   if (line === undefined) throw new Error(`no ACL SETUSER line in ${readme}`);
   return line
     .split(' ')

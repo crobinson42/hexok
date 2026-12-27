@@ -1,5 +1,16 @@
 # @hexok/auth-redis
 
+## 0.4.0
+
+### Minor Changes
+
+- [#103](https://github.com/crobinson42/hexok/pull/103) [`5085d97`](https://github.com/crobinson42/hexok/commit/5085d975d5a63c18084529f894e8eba60ded91cb) Thanks [@crobinson42](https://github.com/crobinson42)! - Adds `RedisOneTimeCodes`, the Redis adapter for the `OneTimeCodes` port of `@hexok/auth`. `RedisSessionStore` does not change. Upgrade it together with `@hexok/auth`.
+
+### Patch Changes
+
+- Updated dependencies [[`bac0b0d`](https://github.com/crobinson42/hexok/commit/bac0b0d93bd969a745839449222fe1accc0448e9), [`d54d73a`](https://github.com/crobinson42/hexok/commit/d54d73a69de6dea0234ab65279e5e5a49b1dde67)]:
+  - @hexok/auth@0.3.0
+
 ## 0.3.0
 
 ### Minor Changes

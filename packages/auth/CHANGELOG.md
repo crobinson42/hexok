@@ -1,5 +1,15 @@
 # @hexok/auth
 
+## 0.3.0
+
+### Minor Changes
+
+- [#103](https://github.com/crobinson42/hexok/pull/103) [`bac0b0d`](https://github.com/crobinson42/hexok/commit/bac0b0d93bd969a745839449222fe1accc0448e9) Thanks [@crobinson42](https://github.com/crobinson42)! - Adds one-time codes: the `OneTimeCodes` port, its rules, and `MemoryOneTimeCodes`. It makes, stores, and checks a 6 to 10 digit code or a link code, for sign-in without a password or to confirm a phone number. The app sends the code. Nothing that existed changes. Upgrade `@hexok/auth-redis` and `@hexok/auth-jose` together with it.
+
+### Patch Changes
+
+- [#103](https://github.com/crobinson42/hexok/pull/103) [`d54d73a`](https://github.com/crobinson42/hexok/commit/d54d73a69de6dea0234ab65279e5e5a49b1dde67) Thanks [@crobinson42](https://github.com/crobinson42)! - The README says when to replace the credential version in an app with no passwords, and how to end some users' sessions sooner than the store's clocks.
+
 ## 0.2.0
 
 ### Minor Changes

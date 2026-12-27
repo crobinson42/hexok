@@ -1,6 +1,6 @@
 {
   "name": "@hexok/auth-redis",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Redis sessions and one-time codes for the @hexok/auth ports.",
   "type": "module",
   "license": "MIT",
@@ -43,7 +43,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@hexok/auth": "^0.2.0",
+    "@hexok/auth": "^0.3.0",
     "@hexok/ioredis-lifecycle": "^1.5.0",
     "hexok": "^2.2.6",
     "ioredis": "^6"

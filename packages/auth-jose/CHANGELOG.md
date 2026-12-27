@@ -1,5 +1,16 @@
 # @hexok/auth-jose
 
+## 0.3.0
+
+### Minor Changes
+
+- [#103](https://github.com/crobinson42/hexok/pull/103) [`bac0b0d`](https://github.com/crobinson42/hexok/commit/bac0b0d93bd969a745839449222fe1accc0448e9) Thanks [@crobinson42](https://github.com/crobinson42)! - The `@hexok/auth` range follows its new minor, which adds one-time codes. `JoseSessionToken` does not change. Upgrade `@hexok/auth-jose` together with `@hexok/auth`.
+
+### Patch Changes
+
+- Updated dependencies [[`bac0b0d`](https://github.com/crobinson42/hexok/commit/bac0b0d93bd969a745839449222fe1accc0448e9), [`d54d73a`](https://github.com/crobinson42/hexok/commit/d54d73a69de6dea0234ab65279e5e5a49b1dde67)]:
+  - @hexok/auth@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # hexok
 
+## 2.5.5
+
+### Patch Changes
+
+- [#103](https://github.com/crobinson42/hexok/pull/103) [`7ea53dc`](https://github.com/crobinson42/hexok/commit/7ea53dc70a3465bb2211f5d8f0c1f79c887b956d) Thanks [@crobinson42](https://github.com/crobinson42)! - The package catalog in the agent docs lists one-time codes under `@hexok/auth`.
+
 ## 2.5.4
 
 ### Patch Changes

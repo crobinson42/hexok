@@ -1,7 +1,7 @@
 {
   "name": "@hexok/auth-redis",
   "version": "0.3.0",
-  "description": "Redis session store for the @hexok/auth SessionStore port.",
+  "description": "Redis sessions and one-time codes for the @hexok/auth ports.",
   "type": "module",
   "license": "MIT",
   "sideEffects": false,
@@ -9,6 +9,7 @@
     "hexok",
     "auth",
     "session",
+    "one-time-code",
     "redis"
   ],
   "repository": {

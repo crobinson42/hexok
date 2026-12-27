@@ -31,7 +31,8 @@ await sessions.close(bearerToken(request.headers.get('authorization')));
 
 ## Rules
 
-- Only the composition root and the edge import `@hexok/auth`. Use cases receive the app's actor on their context and never import this package. Then the package can be removed: a swap to an identity provider changes the composition root, login, and logout, and no use case.
+- Only the composition root and the edge import `@hexok/auth`, with one exception below. Use cases receive the app's actor on their context. Then the package can be removed: a swap to an identity provider changes the composition root, login, and logout, and no other use case.
+- A use case that sends or checks a code imports the `OneTimeCodes` port and the type of its rules, and nothing else from this package. Issuing a code is part of signing in, and an identity provider replaces those use cases.
 - The actor never carries a session id or a token. Logout acts on the credential at the edge.
 - A refusal is for logs. Map every refusal to one wire error, so a caller cannot tell a deleted session from a bad token. The package never picks an HTTP status.
 - Authorization is not here. Roles, permissions, membership, and step-up are checks on the actor, in use-case guards.
@@ -172,6 +173,93 @@ const auth = resolving(sessions, async ({ userId, openedAt }) => {
 
 The check reads the user's role now, so a user who becomes an admin gets the shorter limit on a session that is already open. It shortens the absolute end only. For a shorter idle window, open those sessions in a second store with its own clocks and `keyPrefix`, and let the edge pick the authenticator.
 
+## One-time codes
+
+`OneTimeCodes` makes, stores, and checks a code that proves a person can read an inbox or a phone. Use it to sign in without a password, to confirm a phone number, or to confirm a sensitive action. It never sends a code. The app owns the wording and sends with `@hexok/email` or `@hexok/sms`.
+
+```ts
+import { type TypedCodeRules } from '@hexok/auth';
+
+const signInCode: TypedCodeRules = {
+  purpose: 'sign-in',
+  format: { digits: 6 },
+  lifetimeMs: 10 * 60_000,
+  tries: 5,
+  resend: { waitMs: 60_000, max: 3 },
+  failures: { max: 10, perMs: 24 * 60 * 60_000 },
+};
+
+// the person typed an email
+const issued = await codes.issue(email, signInCode);
+if (!issued.ok) return sendLink(email); // see "When a subject is paused"
+await mailer.sendCode(email, issued.value.code); // set `sensitive: true`
+return { challenge: issued.value.challenge }; // never the code
+
+// the person typed the code
+const checked = await codes.check(challenge, typed, signInCode);
+if (!checked.ok) return tryAgain(); // log checked.code, never send it
+const token = await sessions.open(await userFor(checked.value.subject));
+```
+
+| Method | Does |
+| --- | --- |
+| `issue(subject, rules)` | Makes a code and a challenge. The client holds the challenge until the code comes back. |
+| `resend(challenge, rules)` | Replaces the challenge's code and returns it with the subject. The old code stops working. The end does not move. |
+| `check(challenge, code, rules)` | Counts the try, compares, and spends the challenge in one atomic step. Of two calls with the right code, one gets the subject. |
+
+`subject` is any string, such as an email address or a phone number. It need not be a known user, so sign-in and sign-up can share one path. Give one person one spelling, such as a lowercase email, before you call `issue`. Two spellings are two subjects, and each has its own count of wrong codes.
+
+| Refusal | From | Meaning |
+| --- | --- | --- |
+| `invalid` | `resend`, `check` | No live challenge. It is unknown, expired, already used, or was issued for another purpose or format. |
+| `paused` | all | The subject has `failures.max` wrong codes in the last `failures.perMs`. The right code is refused too. |
+| `no-tries-left` | `check` | The code used every try. A resend sends a new one. |
+| `wrong` | `check` | Not the code sent last. |
+| `no-sends-left` | `resend` | The challenge used every resend. |
+| `too-soon` | `resend` | `resend.waitMs` has not passed since the last send. |
+
+Refusals are for logs. Show one message for all of them.
+
+### Rules
+
+The rules are an argument, so one adapter serves any number of purposes. Every method throws `AuthError.InvalidConfig` for rules that cannot work. Pass the same rules to all three methods.
+
+- A code has 6 to 10 digits. Spaces and dashes that a person types are for the app to remove.
+- `failures` counts wrong codes per subject and purpose, across every challenge. A new code, a resend, and a right code do not clear it. With 6 digits and 10 failures a day, a guesser has about a 0.4% chance in a year against one subject.
+- A new challenge does not cancel earlier ones. A stranger who types someone's email cannot cancel the code that person is waiting for.
+
+### When a subject is paused
+
+A stranger can use up the wrong codes of a subject on purpose. Send a link then. `format: 'link'` makes a random code of 43 characters. It cannot be guessed, so it is never paused and has no `failures`.
+
+```ts
+const signInLink: LinkCodeRules = {
+  purpose: 'sign-in',
+  format: 'link',
+  lifetimeMs: 10 * 60_000,
+  tries: 5,
+  resend: { waitMs: 60_000, max: 3 },
+};
+```
+
+The link carries the challenge and the code. Check it when the person presses a button on the page, not when the page loads. Mail scanners open links, and an opened link would be spent.
+
+### Adapters
+
+| Adapter | Package | Use |
+| --- | --- | --- |
+| `RedisOneTimeCodes` | `@hexok/auth-redis` | Codes shared across processes. |
+| `MemoryOneTimeCodes` | this package | Tests and single-process development. A restart ends every challenge. |
+
+Both take a `secret` of at least 32 characters. The code and the challenge are stored only as HMAC-SHA-256 hashes under it. The subject is stored as it is until the challenge ends, because `resend` and `check` return it. A new secret ends every live challenge and clears every pause.
+
+An adapter of your own can use `OneTimeCodeSecrets` for the random values and hashes, and `assertOneTimeCodeRules` for the rules. It must count, compare, and spend in one atomic step.
+
+### What codes leave to you
+
+- How many codes a subject, an address, or the whole app may request. Limit `issue` and `resend` with `@hexok/rate-limit`. Without a limit, a stranger can flood an inbox or run up a text message bill.
+- Phishing. A person can type a real code into a fake site.
+
 ## Static and dev authenticators
 
 `StaticTokenAuthenticator` maps fixed tokens to identities. It fits service tokens and local development. It keeps a SHA-256 of each token, not the token. A blank token in config throws. A static token cannot be revoked except by restarting without it.
@@ -273,7 +361,7 @@ Login, logout, and the session store go away, because the provider runs them. Th
 
 - Where credentials are stored and how passwords are checked.
 - Issuing, storing, rotating, and revoking API keys.
-- The login and logout procedures, and rate limits on login.
+- The login and logout procedures, and rate limits on login and on sending codes.
 - Ending every session of a user.
 - The transport: header, cookie, or message field. A cookie needs a CSRF defense.
 - Mapping refusals to the wire, and logging them.

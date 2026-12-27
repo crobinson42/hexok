@@ -145,7 +145,32 @@ const auth = resolving(sessions, async ({ userId, version }) => {
 - When users can also sign in without the password, keep one version per user. Every login reads it before or with its proof and opens the session with it. A reset still replaces it in the same write as the hash.
 - Authenticate every call through `auth`, not `sessions`. Login and logout still use `sessions`.
 
+An app with no passwords keeps the same version on the user. Nothing replaces it at login, because a one-time code or a passkey proves the user once and stores nothing new. Replace it when:
+
+- the user signs out everywhere
+- the address or number that receives codes changes, or a passkey is removed, in the same write
+- the app locks or closes the account
+
 The check costs one read per call. A call that already passed it runs to its end. A refused record stays in the store until one of its clocks ends it. Adding a required `version` to the identity schema of a `RedisSessionStore` ends the sessions opened without one.
+
+## Shorter sessions for some users
+
+A store has one pair of clocks. Set them for the longest session the app allows. To end some sessions sooner, put the open time in the identity and check it in the resolver.
+
+```ts
+// login
+const token = await sessions.open({ userId, openedAt: Date.now() });
+
+// every call
+const auth = resolving(sessions, async ({ userId, openedAt }) => {
+  const user = await users.byId(userId);
+  if (user === undefined) return fail('unknown');
+  if (user.role === 'admin' && Date.now() - openedAt >= ADMIN_SESSION_MS) return fail('expired');
+  return ok({ userId, role: user.role });
+});
+```
+
+The check reads the user's role now, so a user who becomes an admin gets the shorter limit on a session that is already open. It shortens the absolute end only. For a shorter idle window, open those sessions in a second store with its own clocks and `keyPrefix`, and let the edge pick the authenticator.
 
 ## Static and dev authenticators
 

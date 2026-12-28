@@ -4,15 +4,20 @@ import type { CodePlace } from './code-place.js';
 import type { ClassFact } from './source-facts.js';
 import type { Rule, Violation } from './violation.js';
 
-type Report = (rule: Rule, line: number, message: string) => void;
+type Report = (
+  rule: Rule,
+  line: number,
+  subject: string,
+  message: string,
+) => void;
 
 /** What each file declares: how much, of which kind, and with which token. */
 export function checkDeclarations(pkg: CheckedPackage): Violation[] {
   const violations: Violation[] = [];
   for (const file of pkg.files.values()) {
     if (file.isTest || file.place === undefined) continue;
-    const report: Report = (rule, line, message) =>
-      violations.push({ rule, path: file.path, line, message });
+    const report: Report = (rule, line, subject, message) =>
+      violations.push({ rule, path: file.path, line, subject, message });
     checkExports(file, report);
     for (const declared of file.facts.classes) {
       checkClassPlace(file, declared, report);
@@ -21,6 +26,7 @@ export function checkDeclarations(pkg: CheckedPackage): Violation[] {
         report(
           'execute-method',
           declared.line,
+          declared.name,
           `${declared.name} must declare execute as a method`,
         );
       }
@@ -35,11 +41,12 @@ function checkExports(file: CheckedFile, report: Report): void {
   if (area === 'testing') return;
   const [first, ...others] = file.facts.exports;
   if (first !== undefined && others.length > 0) {
-    const names = [first, ...others].map(({ name }) => name).join(', ');
+    const names = [first, ...others].map(({ name }) => name);
     report(
       'one-export',
       others[0]?.line ?? 1,
-      `Export one class or function per file, not ${names}`,
+      [...names].sort().join(' '),
+      `Export one class or function per file, not ${names.join(', ')}`,
     );
   }
   if (!folders?.includes('services')) return;
@@ -48,6 +55,7 @@ function checkExports(file: CheckedFile, report: Report): void {
       report(
         'service-class',
         line,
+        name,
         `${name} is a function. A service is a class`,
       );
     }
@@ -73,6 +81,7 @@ function checkClassPlace(
   report(
     'placement',
     line,
+    name,
     `${name} extends ${factory}, so it goes in ${expected}`,
   );
 }
@@ -134,7 +143,12 @@ function checkToken(
   if (!isEntryFactory(factory)) return;
   const expected = camelCase(feature);
   if (actionToken.exec(token)?.[1] !== expected) {
-    report('token', line, `The token "${token}" is not ${expected}.<action>`);
+    report(
+      'token',
+      line,
+      token,
+      `The token "${token}" is not ${expected}.<action>`,
+    );
   }
 }
 
@@ -170,6 +184,7 @@ function checkFunctions(
       report(
         'function-port',
         line,
+        name,
         `${name} takes the port ${taken.join(', ')}. Make it a method of a use case or a service`,
       );
     }

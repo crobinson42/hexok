@@ -24,7 +24,13 @@ export function checkNames(pkg: CheckedPackage): Violation[] {
           : `"${name}" is not kebab-case`;
       // One report for a directory, whatever it holds.
       if (message !== undefined && !violations.has(path)) {
-        violations.set(path, { rule: 'name', path, line: 1, message });
+        violations.set(path, {
+          rule: 'name',
+          path,
+          line: 1,
+          subject: name,
+          message,
+        });
       }
     }
   }

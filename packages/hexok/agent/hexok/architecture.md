@@ -4,7 +4,7 @@ This file decides where code goes and what it is called in a project built on he
 
 A project that follows it reads the same as every other one. Data is entities and schemas. Business logic is use cases. Work that follows from a fact is an event and its handlers. Do not bring in another pattern, such as controllers with logic, manager classes, or a repository that decides business rules.
 
-These rules do not cover client UI. A project that needs an exception writes it in its `AGENTS.md` with the reason. In a project that does not follow the layout yet, put new code where this file says and leave unrelated files where they are.
+These rules do not cover client UI. A project that needs an exception writes it down with the reason: in `hexok-check.json` when the check covers the rule, otherwise in its `AGENTS.md`. In a project that does not follow the layout yet, put new code where this file says and leave unrelated files where they are.
 
 ## Decide what it is
 
@@ -155,7 +155,7 @@ Before you finish:
 - Each state change is in a command. Each command checks that the caller may do it.
 - Each handler can run twice for the same event without doing the work twice.
 - Tests sit beside the file they test.
-- `npx hexok check` passes, and so does the project's own architecture check when it has one. Fix the code. Do not add an entry to a baseline.
+- `npx hexok check` passes, and so does the project's own architecture check when it has one. Fix the code. Do not add a baseline entry or an exception unless the person you work for agrees to it.
 
 ## The check
 
@@ -163,19 +163,37 @@ Before you finish:
 
 | Rule | It reports |
 | --- | --- |
-| `layout`, `missing-compose` | A directory that is not in the layout, and a feature without `compose.ts` |
-| `name` | A vague name, or one that is not kebab-case |
-| `one-export`, `service-class` | A second exported class or function in a file, and a function in `services/` |
-| `placement` | An entity, event, port, adapter, handler, or use case in the wrong directory |
-| `token` | A use case or handler token that is not `<feature>.<action>` in camelCase |
+| `layout`\*, `missing-compose`\* | A directory that is not in the layout, and a feature without `compose.ts` |
+| `name`\* | A vague name, or one that is not kebab-case |
+| `one-export`\*, `service-class`\* | A second exported class or function in a file, and a function in `services/` |
+| `placement`\* | An entity, event, port, adapter, handler, or use case in the wrong directory |
+| `token`\* | A use case or handler token that is not `<feature>.<action>` in camelCase |
 | `execute-method` | `execute` as a class field, which skips the guard and hooks |
 | `import-direction`, `testing-import` | An import that points outward, or production code that imports `testing/` |
 | `feature-import`, `feature-cycle` | An import from another feature, except the type of an internal use case, and a cycle |
-| `relative-import` | A relative import that leaves its feature or directory |
+| `relative-import`\* | A relative import that leaves its feature or directory |
 | `library` | A driver, a vendor SDK, or a technology adapter imported by the domain or the application |
 | `env` | `process.env` outside a process entry and `config/` |
-| `function-port` | A free function that takes a port |
+| `function-port`\* | A free function that takes a port |
 
 It does not know every I/O library, and it cannot see whether a class name fits, a rule sits on the right entity, or a command checks its caller. Read the list above for those.
 
-A project with old violations records them once with `npx hexok check --baseline`. That writes `hexok-baseline.json`. Commit it. After that a new violation fails, and so does an entry that no longer happens. Run the same command to remove fixed entries. It never adds one to an existing file. A handler's token is its consumer group, so leave an old one in the baseline until you plan that change.
+The check needs no settings. A project that wants some adds `hexok-check.json` at the root:
+
+```json
+{
+  "warn": ["name"],
+  "exceptions": [
+    {
+      "rule": "layout",
+      "files": ["packages/domain/src/features/*-channel/**"],
+      "reason": "Each channel has setup, inbound, and outbound parts"
+    }
+  ]
+}
+```
+
+- `warn` lists rules that print and do not fail. Only a rule marked \* above may be there. The others guard a boundary and always fail.
+- An exception accepts one rule in some files, and needs a reason. It works for every rule. `*` matches inside one directory and `**` matches any depth. An exception that matches nothing fails, so remove it.
+
+A project with old violations records them once with `npx hexok check --baseline`. That writes `hexok-check-baseline.json`. Commit it. After that a new violation fails, and so does an entry that no longer happens. Run the same command to remove fixed entries. It never adds one to an existing file. A handler's token is its consumer group, so leave an old one in the baseline until you plan that change.

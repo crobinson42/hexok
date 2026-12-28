@@ -22,5 +22,7 @@ export type Violation = {
   /** From the directory the check ran in, with forward slashes. */
   readonly path: string;
   readonly line: number;
+  /** What broke the rule, such as an import or a class. The baseline compares it, so it stays the same when `message` is reworded. */
+  readonly subject: string;
   readonly message: string;
 };

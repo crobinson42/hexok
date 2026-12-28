@@ -1,4 +1,5 @@
-import type { CheckedFile, CheckedPackage } from './checked-package.js';
+import { basename } from 'node:path/posix';
+import type { CheckedPackage } from './checked-package.js';
 import type { CodePlace } from './code-place.js';
 import type { Violation } from './violation.js';
 
@@ -16,7 +17,7 @@ const featureFolders = ['event-handlers', 'scheduled', ...behaviourFolders];
 /** Each file is in a directory of the layout, and each feature is composed. */
 export function checkLayout(pkg: CheckedPackage): Violation[] {
   const violations: Violation[] = [];
-  const features = new Map<string, { file: CheckedFile; composed: boolean }>();
+  const features = new Map<string, { directory: string; composed: boolean }>();
   for (const file of pkg.files.values()) {
     if (!file.sourcePath.includes('/')) continue;
     const problem =
@@ -28,6 +29,7 @@ export function checkLayout(pkg: CheckedPackage): Violation[] {
         rule: 'layout',
         path: file.path,
         line: 1,
+        subject: '',
         message: problem,
       });
     }
@@ -41,16 +43,19 @@ export function checkLayout(pkg: CheckedPackage): Violation[] {
     );
     if (!isCompose && !hasEntry) continue;
     features.set(feature, {
-      file: known?.file ?? file,
+      directory:
+        known?.directory ??
+        file.path.slice(0, -[...folders, basename(file.path)].join('/').length),
       composed: known?.composed === true || isCompose,
     });
   }
-  for (const [feature, { file, composed }] of features) {
+  for (const [feature, { directory, composed }] of features) {
     if (composed) continue;
     violations.push({
       rule: 'missing-compose',
-      path: file.path,
+      path: `${directory}compose.ts`,
       line: 1,
+      subject: feature,
       message: `The feature "${feature}" has no compose.ts`,
     });
   }

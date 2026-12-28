@@ -2,19 +2,28 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import {
+  type Baseline,
   compareWithBaseline,
   createBaseline,
   formatBaseline,
   parseBaseline,
   shrinkBaseline,
 } from './baseline.js';
+import {
+  applyCheckConfig,
+  type CheckConfig,
+  defaultConfig,
+  parseCheckConfig,
+} from './check-config.js';
+import { CheckFileError } from './check-file.js';
 import { checkPackages } from './check-packages.js';
 import type { CheckedPackage } from './checked-package.js';
 import { findPackageDirectories, readPackage } from './read-packages.js';
 import type { TypeScriptApi } from './source-facts.js';
 import type { Violation } from './violation.js';
 
-export const BASELINE_FILE = 'hexok-baseline.json';
+export const CONFIG_FILE = 'hexok-check.json';
+export const BASELINE_FILE = 'hexok-check-baseline.json';
 
 export const CHECK_USAGE =
   'Usage: npx hexok check [directory ...] [--baseline]\n' +
@@ -22,6 +31,7 @@ export const CHECK_USAGE =
   '  Finds every package with a hexok layout under this directory, or checks only the directories given.\n' +
   `  --baseline   Record the current violations in ${BASELINE_FILE}, for a project that does not follow the layout yet.\n` +
   '               When the file exists, only remove the entries that are fixed.\n' +
+  `  ${CONFIG_FILE} holds the project's settings: rules that only warn, and exceptions with a reason.\n` +
   '  Exits 0 when clean, 1 when there are violations, and 2 when it cannot check.\n';
 
 export type CheckIo = {
@@ -48,6 +58,19 @@ export async function runCheck(argv: string[], io: CheckIo): Promise<number> {
     io.stderr.write(
       '--baseline covers the whole project. Pass no directory.\n',
     );
+    return 2;
+  }
+
+  let config: CheckConfig;
+  let baseline: Baseline | undefined;
+  try {
+    config =
+      (await readParsed(io.cwd, CONFIG_FILE, parseCheckConfig)) ??
+      defaultConfig;
+    baseline = await readParsed(io.cwd, BASELINE_FILE, parseBaseline);
+  } catch (error) {
+    if (!(error instanceof CheckFileError)) throw error;
+    io.stderr.write(`${error.message}.\n`);
     return 2;
   }
 
@@ -83,77 +106,96 @@ export async function runCheck(argv: string[], io: CheckIo): Promise<number> {
       wanted.some((directory) => join(io.cwd, path).startsWith(directory)),
   );
   return report(
-    { violations, packages, record, partial: wanted.length > 0 },
+    {
+      violations,
+      config,
+      baseline,
+      packages,
+      record,
+      partial: wanted.length > 0,
+    },
     io,
   );
 }
 
 async function report(
-  {
-    violations,
-    packages,
-    record,
-    partial,
-  }: {
+  run: {
     violations: readonly Violation[];
+    config: CheckConfig;
+    /** `undefined` when the project has no baseline file. */
+    baseline: Baseline | undefined;
     packages: readonly CheckedPackage[];
     record: boolean;
     partial: boolean;
   },
   io: CheckIo,
 ): Promise<number> {
-  const path = join(io.cwd, BASELINE_FILE);
-  const text = await readIfPresent(path);
-  if (text === undefined && record) {
-    if (violations.length === 0) {
-      io.stdout.write('No violations, so no baseline is needed.\n');
-      return 0;
-    }
-    await writeFile(path, formatBaseline(createBaseline(violations)));
-    io.stdout.write(
-      `Recorded ${count(violations.length)} in ${BASELINE_FILE}.\n`,
-    );
-    return 0;
-  }
+  const { packages, record, partial } = run;
+  const print = (line: string) => io.stdout.write(`${line}\n`);
+  const { errors, warnings, unused } = applyCheckConfig(
+    run.violations,
+    run.config,
+  );
+  for (const warning of warnings) print(`${describe(warning)} (warning)`);
 
-  const baseline =
-    text === undefined ? createBaseline([]) : parseBaseline(text);
-  const comparison = compareWithBaseline(violations, baseline);
+  const path = join(io.cwd, BASELINE_FILE);
+  let baseline = run.baseline ?? createBaseline([]);
+  if (record && run.baseline === undefined && errors.length > 0) {
+    baseline = createBaseline(errors);
+    await writeFile(path, formatBaseline(baseline));
+    print(`Recorded ${count(errors.length, 'violation')} in ${BASELINE_FILE}.`);
+  }
+  const comparison = compareWithBaseline(errors, baseline);
   const { added, fixed } = comparison;
   if (record && fixed.length > 0) {
-    const next = shrinkBaseline(baseline, comparison);
-    if (next.violations.length === 0) await rm(path);
-    else await writeFile(path, formatBaseline(next));
-    io.stdout.write(
-      `Removed ${fixed.length} fixed from ${BASELINE_FILE}. ${next.violations.length} left.\n`,
+    baseline = shrinkBaseline(baseline, comparison);
+    if (baseline.violations.length === 0) await rm(path);
+    else await writeFile(path, formatBaseline(baseline));
+    print(
+      `Removed ${fixed.length} fixed from ${BASELINE_FILE}. ${baseline.violations.length} left.`,
     );
   }
-  for (const { path: file, line, rule, message } of added) {
-    io.stdout.write(`${file}:${line}  ${rule}  ${message}\n`);
-  }
+
+  for (const violation of added) print(describe(violation));
   if (added.length > 0) {
-    io.stdout.write(
-      `\n${count(added.length)}. The rules are in node_modules/hexok/agent/hexok/architecture.md.\n`,
+    print(
+      `\n${count(added.length, 'violation')}. The rules are in node_modules/hexok/agent/hexok/architecture.md.`,
     );
-    return 1;
   }
-  // A partial run does not see the other entries, so it cannot call them fixed.
-  if (!record && !partial && fixed.length > 0) {
-    io.stdout.write(
-      `${fixed.length} in ${BASELINE_FILE} no longer happen. Run npx hexok check --baseline to remove them.\n`,
+  // A partial run does not see every file, so it cannot call an entry unused.
+  const isStale = !record && !partial && fixed.length > 0;
+  if (isStale) {
+    print(
+      `${fixed.length} in ${BASELINE_FILE} no longer fail. Run npx hexok check --baseline to remove them.`,
     );
-    return 1;
   }
+  const idle = partial ? [] : unused;
+  for (const { rule, files } of idle) {
+    print(
+      `The ${rule} exception for ${files.join(', ')} in ${CONFIG_FILE} matches nothing. Remove it.`,
+    );
+  }
+  if (added.length > 0 || isStale || idle.length > 0) return 1;
+
   const files = packages.reduce((sum, { files }) => sum + files.size, 0);
-  const left = baseline.violations.length - (record ? fixed.length : 0);
-  io.stdout.write(
-    `ok: ${files} files in ${packages.map(({ directory }) => directory || '.').join(', ')}${left > 0 ? `, with ${left} known in ${BASELINE_FILE}` : ''}\n`,
+  const notes = [
+    ...(warnings.length > 0 ? [count(warnings.length, 'warning')] : []),
+    ...(baseline.violations.length > 0
+      ? [`${baseline.violations.length} known in ${BASELINE_FILE}`]
+      : []),
+  ];
+  print(
+    `ok: ${files} files in ${packages.map(({ directory }) => directory || '.').join(', ')}${notes.length > 0 ? `, with ${notes.join(' and ')}` : ''}`,
   );
   return 0;
 }
 
-function count(violations: number): string {
-  return `${violations} violation${violations === 1 ? '' : 's'}`;
+function describe({ path, line, rule, message }: Violation): string {
+  return `${path}:${line}  ${rule}  ${message}`;
+}
+
+function count(amount: number, noun: string): string {
+  return `${amount} ${noun}${amount === 1 ? '' : 's'}`;
 }
 
 /** The project's own compiler, so `hexok` depends on none. */
@@ -185,5 +227,20 @@ async function readIfPresent(path: string): Promise<string | undefined> {
       return undefined;
     }
     throw error;
+  }
+}
+
+async function readParsed<T>(
+  cwd: string,
+  file: string,
+  parse: (text: string) => T,
+): Promise<T | undefined> {
+  const text = await readIfPresent(join(cwd, file));
+  if (text === undefined) return undefined;
+  try {
+    return parse(text);
+  } catch (error) {
+    if (!(error instanceof CheckFileError)) throw error;
+    throw new CheckFileError(`${file}: ${error.message}`);
   }
 }

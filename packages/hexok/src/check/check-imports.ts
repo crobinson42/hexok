@@ -5,7 +5,12 @@ import type { ImportFact } from './source-facts.js';
 import { isTechnologyLibrary } from './technology-library.js';
 import type { Rule, Violation } from './violation.js';
 
-type Report = (rule: Rule, line: number, message: string) => void;
+type Report = (
+  rule: Rule,
+  line: number,
+  subject: string,
+  message: string,
+) => void;
 
 /** Dependencies point inward, and one feature stays out of another. */
 export function checkImports(
@@ -18,8 +23,8 @@ export function checkImports(
   for (const file of pkg.files.values()) {
     const { place } = file;
     if (place === undefined) continue;
-    const report: Report = (rule, line, message) =>
-      violations.push({ rule, path: file.path, line, message });
+    const report: Report = (rule, line, subject, message) =>
+      violations.push({ rule, path: file.path, line, subject, message });
     for (const found of file.facts.imports) {
       const target = resolveImport(pkg, file, found.specifier);
       checkRelative(file, found, target, report);
@@ -39,6 +44,7 @@ export function checkImports(
             rule: 'feature-cycle',
             path: file.path,
             line: found.line,
+            subject: '',
             message: '',
           });
         }
@@ -46,7 +52,12 @@ export function checkImports(
     }
     if (mayReadEnvironment(file)) continue;
     for (const line of file.facts.envReads) {
-      report('env', line, 'Only a process entry or config/ reads process.env');
+      report(
+        'env',
+        line,
+        'process.env',
+        'Only a process entry or config/ reads process.env',
+      );
     }
   }
   return [...violations, ...featureCycles(links)];
@@ -74,6 +85,7 @@ function checkRelative(
     report(
       'relative-import',
       line,
+      specifier,
       `Import ${specifier} through #${target.place.area}/`,
     );
   }
@@ -87,13 +99,14 @@ function checkTarget(
 ): void {
   if (place === undefined) return;
   if (target.place.area === 'testing') {
-    report('testing-import', line, `Only tests import ${specifier}`);
+    report('testing-import', line, specifier, `Only tests import ${specifier}`);
     return;
   }
   if (layerOf(target.place.area) > layerOf(place.area)) {
     report(
       'import-direction',
       line,
+      specifier,
       `${place.area}/ may not import ${specifier}. Dependencies point inward`,
     );
     return;
@@ -106,6 +119,7 @@ function checkTarget(
   report(
     'feature-import',
     line,
+    specifier,
     `The feature "${place.feature}" may import only the type of an internal use case from "${target.place.feature}", not ${specifier}`,
   );
 }
@@ -128,7 +142,7 @@ function checkLibrary(
     ({ name }) => specifier === name || specifier.startsWith(`${name}/`),
   );
   if (owner !== undefined && specifier === `${owner.name}/testing`) {
-    report('testing-import', line, `Only tests import ${specifier}`);
+    report('testing-import', line, specifier, `Only tests import ${specifier}`);
     return;
   }
   if (layerOf(place.area) > layerOf('features')) return;
@@ -136,12 +150,14 @@ function checkLibrary(
     report(
       'import-direction',
       line,
+      specifier,
       `${place.area}/ may not import ${specifier}. Dependencies point inward`,
     );
   } else if (isTechnologyLibrary(specifier)) {
     report(
       'library',
       line,
+      specifier,
       `${specifier} does I/O. Import it in an adapter, behind a port`,
     );
   }
@@ -162,6 +178,7 @@ function featureCycles(
       if (at !== undefined && !cycles.has(key)) {
         cycles.set(key, {
           ...at,
+          subject: key,
           message: `Features import each other: ${[...members, feature].join(' -> ')}`,
         });
       }

@@ -1,7 +1,8 @@
+import { CheckFileError, parseJson } from './check-file.js';
 import type { Violation } from './violation.js';
 
-/** A known violation. It has no line, so an edit above it does not change it. */
-type Entry = Pick<Violation, 'rule' | 'path' | 'message'>;
+/** A known violation, without its line and message, because both can change on their own. */
+type Entry = Pick<Violation, 'rule' | 'path' | 'subject'>;
 
 export type Baseline = {
   readonly version: 1;
@@ -16,7 +17,7 @@ export type Comparison = {
 };
 
 export function parseBaseline(text: string): Baseline {
-  const value: unknown = JSON.parse(text);
+  const value = parseJson(text);
   if (
     typeof value !== 'object' ||
     value === null ||
@@ -26,7 +27,7 @@ export function parseBaseline(text: string): Baseline {
     !Array.isArray(value.violations) ||
     !value.violations.every(isEntry)
   ) {
-    throw new Error('hexok: the baseline file is not valid');
+    throw new CheckFileError('it is not a baseline');
   }
   return { version: 1, violations: value.violations };
 }
@@ -61,10 +62,10 @@ export function shrinkBaseline(
 export function createBaseline(violations: readonly Violation[]): Baseline {
   return {
     version: 1,
-    violations: violations.map(({ rule, path, message }) => ({
+    violations: violations.map(({ rule, path, subject }) => ({
       rule,
       path,
-      message,
+      subject,
     })),
   };
 }
@@ -73,8 +74,11 @@ export function formatBaseline(baseline: Baseline): string {
   return `${JSON.stringify(baseline, null, 2)}\n`;
 }
 
-function keyOf({ rule, path, message }: Entry): string {
-  return JSON.stringify([rule, path, message]);
+function keyOf({ rule, path, subject }: Entry): string {
+  // A cycle belongs to its features, not to the file that happens to come first.
+  return JSON.stringify(
+    rule === 'feature-cycle' ? [rule, subject] : [rule, path, subject],
+  );
 }
 
 function isEntry(value: unknown): value is Entry {
@@ -85,7 +89,7 @@ function isEntry(value: unknown): value is Entry {
     typeof value.rule === 'string' &&
     'path' in value &&
     typeof value.path === 'string' &&
-    'message' in value &&
-    typeof value.message === 'string'
+    'subject' in value &&
+    typeof value.subject === 'string'
   );
 }

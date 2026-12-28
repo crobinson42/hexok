@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BASELINE_FILE, runCheck } from './run-check.js';
+import { BASELINE_FILE, CONFIG_FILE, runCheck } from './run-check.js';
 
 const typescript = dirname(
   createRequire(import.meta.url).resolve('typescript/package.json'),
@@ -156,7 +156,7 @@ describe('hexok check', () => {
     [
       'a feature without compose.ts',
       { 'src/app/features/tags/scheduled/prune-tags.ts': '' },
-      ['missing-compose src/app/features/tags/scheduled/prune-tags.ts'],
+      ['missing-compose src/app/features/tags/compose.ts'],
     ],
     [
       'vague names and names that are not kebab-case, once per directory',
@@ -425,5 +425,134 @@ describe('hexok check --baseline', () => {
     });
     expect((await check('--baseline')).code).toBe(0);
     await expect(readFile(join(root, BASELINE_FILE))).rejects.toThrow('ENOENT');
+  });
+
+  it('ignores a new line, a reworded message, and a file added before a cycle', async () => {
+    const cycle = (from: string) =>
+      `import { x } from '#features/${from}/x.js';`;
+    const { root, check, write } = await project({
+      ...single,
+      [`${feature}/b.ts`]: cycle('tags'),
+      'src/app/features/tags/a.ts': cycle('posts'),
+      'src/app/features/tags/scheduled/prune.ts': '',
+    });
+    await check('--baseline');
+    const text = await readFile(join(root, BASELINE_FILE), 'utf8');
+
+    expect(text).not.toContain('message');
+    expect(JSON.parse(text).violations).toContainEqual({
+      rule: 'feature-cycle',
+      path: `${feature}/b.ts`,
+      subject: 'posts tags',
+    });
+    await write(`${feature}/b.ts`, `\n\n${cycle('tags')}`);
+    await write(`${feature}/a.ts`, cycle('tags'));
+    await write('src/app/features/tags/api/queries/count.ts', '');
+    expect(found((await check()).stdout)).toEqual([
+      `feature-import ${feature}/a.ts`,
+    ]);
+  });
+});
+
+describe('hexok-check.json', () => {
+  const config = (value: unknown) => ({ [CONFIG_FILE]: JSON.stringify(value) });
+  const messy = {
+    ...single,
+    'src/app/shared/postTitle.ts': '',
+    'src/infra/adapters/mongo/bigFile.ts': '',
+    'src/domain/data/entities/tag.ts': "import 'mongodb';",
+  };
+
+  it('prints a warning without failing, and leaves it out of the baseline', async () => {
+    const { root, check } = await project({
+      ...messy,
+      ...config({ warn: ['name'] }),
+    });
+
+    await check('--baseline');
+    const { code, stdout } = await check();
+
+    expect(code).toBe(0);
+    expect(stdout).toBe(
+      'src/app/shared/postTitle.ts:1  name  "postTitle" is not kebab-case (warning)\n' +
+        'src/infra/adapters/mongo/bigFile.ts:1  name  "bigFile" is not kebab-case (warning)\n' +
+        `ok: 12 files in ., with 2 warnings and 1 known in ${BASELINE_FILE}\n`,
+    );
+    expect(await readFile(join(root, BASELINE_FILE), 'utf8')).not.toContain(
+      '"name"',
+    );
+  });
+
+  it('accepts a rule break in the files of an exception, and nowhere else', async () => {
+    const { check } = await project({
+      ...messy,
+      ...config({
+        exceptions: [
+          { rule: 'name', files: ['src/infra/**/*.ts'], reason: 'Generated' },
+          {
+            rule: 'library',
+            files: ['src/domain/data/entities/*'],
+            reason: 'Uses the ObjectId type',
+          },
+        ],
+      }),
+    });
+
+    expect(found((await check()).stdout)).toEqual([
+      'name src/app/shared/postTitle.ts',
+    ]);
+  });
+
+  it('fails for an exception that matches nothing, on a full run', async () => {
+    const { check } = await project({
+      ...single,
+      ...config({
+        exceptions: [{ rule: 'env', files: ['src/app/*'], reason: 'Old' }],
+      }),
+    });
+
+    expect(await check()).toMatchObject({
+      code: 1,
+      stdout:
+        'The env exception for src/app/* in hexok-check.json matches nothing. Remove it.\n',
+    });
+    expect((await check('.')).code).toBe(0);
+  });
+
+  it.each<[string, string, string]>([
+    ['text that is not JSON', '{', 'it is not JSON'],
+    ['a value that is not an object', '[]', 'it is not an object'],
+    ['an unknown key', '{"rules":{}}', 'unknown key "rules"'],
+    ['an unknown rule', '{"warn":["names"]}', 'no rule "names"'],
+    ['a boundary rule as a warning', '{"warn":["library"]}', 'always fails'],
+    [
+      'an exception without a reason',
+      '{"exceptions":[{"rule":"name","files":["a"],"reason":" "}]}',
+      'exceptions[0].reason needs text',
+    ],
+    [
+      'an exception without files',
+      '{"exceptions":[{"rule":"name","files":[],"reason":"a"}]}',
+      'names no file',
+    ],
+  ])('refuses %s', async (_, text, message) => {
+    const { check } = await project({ ...single, [CONFIG_FILE]: text });
+
+    const { code, stdout, stderr } = await check();
+
+    expect(code).toBe(2);
+    expect(stdout).toBe('');
+    expect(stderr).toContain(`${CONFIG_FILE}: `);
+    expect(stderr).toContain(message);
+  });
+
+  it('refuses a baseline it cannot read', async () => {
+    const { check } = await project({ ...single, [BASELINE_FILE]: '{}' });
+
+    expect(await check()).toEqual({
+      code: 2,
+      stdout: '',
+      stderr: `${BASELINE_FILE}: it is not a baseline.\n`,
+    });
   });
 });

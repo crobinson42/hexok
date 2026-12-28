@@ -7,7 +7,7 @@ A port is the contract a use case or an event handler calls. You name it with `P
 
 ```ts
 abstract class PostRepository extends Port('PostRepository') {
-  abstract get(id: string): Promise<Post>
+  abstract get(id: string): Promise<Post | null>
   abstract save(post: Post): Promise<void>
 }
 ```
@@ -37,17 +37,20 @@ class PublishPost extends UseCase('posts.publish') {
 
   async execute(input: { id: string }): Promise<{ id: string }> {
     const post = await this.deps.posts.get(input.id)
+    if (post === null) throw BlogError.PostMissing({ id: input.id })
     post.publish(new Date())
     await this.deps.posts.save(post)
-    await this.deps.events.publish(new PostPublished(post.toProps()))
+    await this.deps.events.publish(
+      new PostPublished({ postId: post.props.id, title: post.props.title }),
+    )
     return { id: post.props.id }
   }
 }
 ```
 
-The methods are whatever this seam needs. A repository might offer `get` and `save`. A publisher might offer only `publish`. A mail port might offer `send`. The use case depends on the port class. The composition root passes adapters on `deps`: `new PublishPost({ posts, events })`.
+The methods are whatever this seam needs. A repository might offer `get` and `save`. `get` returns `null` for a missing row, and the use case throws the catalog error. A publisher might offer only `publish`. A mail port might offer `send`. The use case depends on the port class. The composition root passes adapters on `deps`: `new PublishPost({ posts, events })`.
 
-A port is a job with more than one implementation. Shared policy that has one correct implementation is an [application service](/hexok/concepts/application-service/). Requiring organization membership is that kind of script. It lives in `features/posts/services/`. `Port('Membership')` lets an adapter skip the entity.
+A port is a job with more than one implementation. Shared logic that has one correct implementation is an [application service](/hexok/concepts/application-service/), even though it calls ports. Requiring organization membership is that kind of script. It lives in `features/posts/services/`. `Port('Membership')` lets an adapter skip the entity.
 
 ## API
 

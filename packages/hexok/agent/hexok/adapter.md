@@ -4,7 +4,7 @@ An adapter is a port with its methods filled in. Pass the port class to `Adapter
 
 ```ts
 class InMemoryPosts extends Adapter(PostRepository) {
-  override async get(id: string): Promise<Post> {
+  override async get(id: string): Promise<Post | null> {
     /* … */
   }
   override async save(post: Post): Promise<void> {
@@ -27,10 +27,9 @@ An in-memory repository is enough to walk the publish story. The API process can
 class InMemoryPosts extends Adapter(PostRepository) {
   private readonly rows = new Map<string, ReturnType<Post['toProps']>>();
 
-  override async get(id: string): Promise<Post> {
+  override async get(id: string): Promise<Post | null> {
     const props = this.rows.get(id);
-    if (props === undefined) throw BlogError.PostMissing({ id });
-    return Post.restore(props);
+    return props === undefined ? null : Post.restore(props);
   }
 
   override async save(post: Post): Promise<void> {
@@ -44,11 +43,11 @@ await posts.start();
 const publishPost = new PublishPost({ posts, events });
 ```
 
-Store `toProps()` (or a mapped document) and rebuild with `restore` on the way out. Call `commit()` after the write succeeds.
+Return `null` for a missing row. The use case decides whether that is an error. Store `toProps()` (or a mapped document) and rebuild with `restore` on the way out. Call `commit()` after the write succeeds.
 
 The defaults of `start` and `stop` resolve immediately, so an in-memory adapter can leave them alone. A database adapter overrides `start` to connect and `stop` to disconnect. The application calls them. The use case calls `get` and `save`.
 
-A publisher adapter accepts the catalog instance and, on a real transport, sends `BlogEvents.message(event)`. A subscription adapter owns the consumer loop. It parses with `BlogEvents.parse`, then calls each subscribed handler. It does not hide handler errors. Ack, retry, prefetch, and consumer groups live here, and only when the broker has them. The application sets `maxDeliveries` on `subscribe`. The adapter enforces it. The lease stays on the adapter.
+A publisher adapter accepts the catalog instance and, on a real transport, sends `BlogEvents.message(event)`. A subscription adapter owns the consumer loop. It parses the message, then calls the handler. Parse with `handler.event.parse` when each event has its own topic, or with `BlogEvents.parse` when one topic carries the whole catalog. It does not hide handler errors. Ack, retry, prefetch, and consumer groups live here, and only when the broker has them. The application sets `maxDeliveries` on `subscribe`. The adapter enforces it. The lease stays on the adapter.
 
 One adapter implements one port. A second port is a second class.
 
@@ -81,7 +80,7 @@ Match on `error.code`, not on the message. Message text can change in any releas
 
 ```ts
 try {
-  await queue.publish('post.published', payload);
+  await queue.publish('posts.published', payload);
 } catch (error) {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
   if (code === 'StoppedBeforeReply') {

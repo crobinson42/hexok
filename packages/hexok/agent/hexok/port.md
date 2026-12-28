@@ -4,7 +4,7 @@ A port is the contract a use case or an event handler calls. Name it with `Port`
 
 ```ts
 abstract class PostRepository extends Port('PostRepository') {
-  abstract get(id: string): Promise<Post>;
+  abstract get(id: string): Promise<Post | null>;
   abstract save(post: Post): Promise<void>;
 }
 ```
@@ -34,21 +34,24 @@ class PublishPost extends UseCase('posts.publish') {
 
   async execute(input: { id: string }): Promise<{ id: string }> {
     const post = await this.deps.posts.get(input.id);
+    if (post === null) throw BlogError.PostMissing({ id: input.id });
     post.publish(new Date());
     await this.deps.posts.save(post);
-    await this.deps.events.publish(new PostPublished(post.toProps()));
+    await this.deps.events.publish(
+      new PostPublished({ postId: post.props.id, title: post.props.title }),
+    );
     return { id: post.props.id };
   }
 }
 ```
 
-The methods are whatever this seam needs. A repository offers `get` and `save`. A publisher offers `publish`. A mail port offers `send`. A subscription port offers `subscribe`. Keep publishing and subscribing as two ports. `start` and `stop` stay on the adapter. The use case depends on the port class. The composition root passes adapters on `deps`: `new PublishPost({ posts, events })`.
+The methods are whatever this seam needs. A repository offers `get` and `save`. `get` returns `null` for a missing row, and the use case throws the catalog error. Name a port for what the caller needs, not for the technology. A publisher offers `publish`. A mail port offers `send`. A subscription port offers `subscribe`. Keep publishing and subscribing as two ports. `start` and `stop` stay on the adapter. The use case depends on the port class. The composition root passes adapters on `deps`: `new PublishPost({ posts, events })`.
 
 Search for an existing port before adding one. A second seam is a second `Port(...)` call, even when the method names match.
 
 ## What is not a port
 
-A port is a job with more than one implementation: memory in a test, Redis in the API, Resend for mail. Shared policy that has one correct implementation is an [application service](application-service.md). Requiring organization membership loads a user and runs `User.requireMember`. That script belongs in `features/posts/services/`. `Port('Membership')` lets an adapter skip the entity. Do not put that check on the request context either.
+A port is a job with more than one implementation: memory in a test, Redis in the API, Resend for mail. Shared logic that has one correct implementation is an [application service](application-service.md), even though it calls ports. Requiring organization membership loads a user and runs `User.requireMember`. That script belongs in `features/posts/services/`. `Port('Membership')` lets an adapter skip the entity. Do not put that check on the request context either.
 
 ## API
 

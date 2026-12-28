@@ -6,6 +6,20 @@ This file is the entry point. It says how to read these docs, lists every `@hexo
 
 The running shape is a person who creates a blog post and publishes it. Subscribers are emailed afterward. Use the application's real story. The blog is only the shape.
 
+## Where code goes
+
+| You are writing | It is a | It lives in |
+| --- | --- | --- |
+| Data and its rules | Schema, entity | `data/` |
+| One action a caller triggers | Use case | `features/<feature>/api/` |
+| Work that follows a fact | Event, event handler | `data/events/`, `features/<feature>/event-handlers/` |
+| Work on a schedule | Scheduled use case | `features/<feature>/scheduled/` |
+| Shared logic that needs a port | Application service | `services/` |
+| A rule across entities, no I/O | Policy, a pure function | `policies/` |
+| A contract for I/O, and the I/O | Port, adapter | `ports/`, `adapters/<technology>/` |
+
+Read [hexok/architecture.md](hexok/architecture.md) before you add, move, rename, or review backend code. It has the full table, the layouts, the import rules, the names, and a checklist. Do not bring in another architecture pattern.
+
 ## How to use this
 
 1. `ls node_modules/@hexok` lists the installed `@hexok/*` packages. `node_modules/hexok` is the core.
@@ -48,17 +62,17 @@ Read the reference before you write that concept. An application service is not 
 | Event | [hexok/event.md](hexok/event.md) | Domain. A fact the use case records. |
 | EventCatalog | [hexok/event-catalog.md](hexok/event-catalog.md) | Domain. The set of events, and the conversion to a wire message. |
 | UseCase | [hexok/use-case.md](hexok/use-case.md) | Application. One caller action. `UseCase.context` is in that file. |
-| Application service | [hexok/application-service.md](hexok/application-service.md) | Application. Shared policy that is not I/O. Not a primitive. |
+| Application service | [hexok/application-service.md](hexok/application-service.md) | Application. Shared logic that needs a port. Not a primitive. |
 | Port | [hexok/port.md](hexok/port.md) | Application. The contract a use case or handler calls. An I/O seam. |
 | EventHandler | [hexok/event-handler.md](hexok/event-handler.md) | Application. Work that follows one event. |
 | Integration events | [hexok/integration-events.md](hexok/integration-events.md) | Contract between applications. Read it when another application that deploys on its own publishes or consumes the event. From `@hexok/integration-events`. |
 | Adapter | [hexok/adapter.md](hexok/adapter.md) | Interface adapter. The current implementation of one port. |
 | Mapper | [hexok/mapper.md](hexok/mapper.md) | Interface adapter. Read it when the stored document is not the domain props. |
 
-Dependencies point inward. Domain code does not import a database client, a queue, an HTTP library, or a mail SDK. Use cases and handlers depend on ports and, when several stories share a rule, application services. Adapters implement ports. An application service is not a port. A gateway calls use cases.
+Dependencies point inward. Domain code does not import a database client, a queue, an HTTP library, or a mail SDK. Use cases and handlers depend on ports and, when several stories share a load-then-rule script, application services. Adapters implement ports. An application service is not a port. A gateway calls use cases.
 
 ## Build a feature
 
-Read [hexok/build-a-feature.md](hexok/build-a-feature.md) before you edit files. Walk thought, research, and plan, then implement in this order: user story; entities and schemas; use cases and ports; side effects and events; event handlers; adapters; gateway; where handlers run. Mark each plan item `exists` or `add`. Read the matching concept reference at the start of each step.
+Read [hexok/build-a-feature.md](hexok/build-a-feature.md) before you edit files. Walk thought, research, and plan, then implement in this order: user story; entities and schemas; use cases and ports; side effects and events; event handlers; adapters; gateway; where handlers run; tests and checks. Mark each plan item `exists` or `add`. Read the matching concept reference at the start of each step.
 
-Read [hexok/conventions.md](hexok/conventions.md) before you write or review hexok code. It holds the `deps` and `config` rules, token names, context families and input parsing, and the app template layout.
+Read [hexok/conventions.md](hexok/conventions.md) before you write or review hexok code. It holds the `deps` and `config` rules, token names, context families, and input parsing.

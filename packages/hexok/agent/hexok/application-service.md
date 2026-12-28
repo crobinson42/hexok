@@ -1,6 +1,6 @@
 # Application service
 
-An application service is shared policy that several use cases run, and that is not I/O. Hexok has no `Service()` primitive. The application owns the class.
+An application service is logic that several use cases share and that needs a port. It calls ports. It does no I/O of its own. Hexok has no `Service()` primitive. The application owns the class.
 
 The entity owns the rule. The service owns the script: load through a port, run the rule, throw a catalog error. Infra does not implement it.
 
@@ -64,12 +64,14 @@ Tests construct the real service with in-memory ports. Do not stub `requireOrgMe
 
 ## What it is not
 
-It is not a port. A port is a job with more than one implementation: memory, Redis, Resend. Membership policy has one correct implementation. `Port('Membership')` lets an adapter skip `User.requireMember`.
+It is not a port. A port is a job with more than one implementation: memory, Redis, Resend. The membership check has one correct implementation. `Port('Membership')` lets an adapter skip `User.requireMember`.
+
+It is not a policy. A policy is a pure function in `policies/`. It takes values and returns a decision, with no port and no `await`. A rule that needs no port and spans several entities is a policy. A rule about one entity is a method on it.
 
 It is not an adapter. Adapters live in `adapters/` and implement ports.
 
 It is not context. `AuthenticatedCtx` is the per-call facts, such as `{ caller }`. A function on `ctx.auth` hides the user store behind the request.
 
-It is not a bag. `Membership` is one seam. A later permission check is another class, or a method on this one when it is the same policy. Do not add `AuthService` with empty methods for later.
+It is not a bag. `Membership` is one seam. A later permission check is another class, or a method on this one when it is the same check. Do not add `AuthService` with empty methods for later.
 
 Do not add `Service()` to hexok for this. The application already owns the class.

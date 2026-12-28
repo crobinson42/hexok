@@ -7,7 +7,7 @@ An adapter is a [port](/hexok/concepts/port/) with its methods filled in. You pa
 
 ```ts
 class InMemoryPosts extends Adapter(PostRepository) {
-  override async get(id: string): Promise<Post> { /* … */ }
+  override async get(id: string): Promise<Post | null> { /* … */ }
   override async save(post: Post): Promise<void> { /* … */ }
 }
 ```
@@ -26,10 +26,8 @@ An in-memory repository is enough to walk the publish story. The API process can
 class InMemoryPosts extends Adapter(PostRepository) {
   private readonly rows = new Map<string, Post>()
 
-  override async get(id: string): Promise<Post> {
-    const post = this.rows.get(id)
-    if (post === undefined) throw BlogError.PostMissing()
-    return post
+  override async get(id: string): Promise<Post | null> {
+    return this.rows.get(id) ?? null
   }
 
   override async save(post: Post): Promise<void> {
@@ -41,6 +39,8 @@ const posts = new InMemoryPosts()
 await posts.start()
 const publishPost = new PublishPost({ posts, events })
 ```
+
+`get` returns `null` for a missing row. The use case decides whether that is an error.
 
 The defaults of `start` and `stop` resolve immediately, so this adapter can leave them alone. A database adapter overrides `start` to connect and `stop` to disconnect. The application calls them. The use case calls `get` and `save`.
 

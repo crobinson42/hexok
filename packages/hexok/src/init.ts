@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 /** The path an agent reads first; also how an existing pointer is recognised. */
 const ENTRY_PATH = 'node_modules/hexok/agent/hexok.md';
 
-export const POINTER = `This project uses hexok. Before you write a primitive or use a \`@hexok/*\` package, read \`${ENTRY_PATH}\`.`;
+export const POINTER = `This project uses hexok. Before you add, move, or review backend code, or use a \`@hexok/*\` package, read \`${ENTRY_PATH}\`.`;
 
 const USAGE =
   'Usage: npx hexok [--file <AGENTS.md|CLAUDE.md|path>] [--dry-run]   (--file takes a separate argument, not --file=path)\n' +

@@ -29,9 +29,12 @@ class PublishPost extends UseCase('posts.publish') {
 
   async execute(input: { id: string }): Promise<{ id: string }> {
     const post = await this.deps.posts.get(input.id);
+    if (post === null) throw BlogError.PostMissing({ id: input.id });
     post.publish(new Date());
     await this.deps.posts.save(post);
-    await this.deps.events.publish(new PostPublished(post.toProps()));
+    await this.deps.events.publish(
+      new PostPublished({ postId: post.props.id, title: post.props.title }),
+    );
     return { id: post.props.id };
   }
 }
@@ -83,9 +86,12 @@ class PublishPost extends ApiUseCase('posts.publish') {
     input: { id: string },
   ): Promise<{ id: string }> {
     const post = await this.deps.posts.get(input.id);
+    if (post === null) throw BlogError.PostMissing({ id: input.id });
     post.publish(new Date());
     await this.deps.posts.save(post);
-    await this.deps.events.publish(new PostPublished(post.toProps()));
+    await this.deps.events.publish(
+      new PostPublished({ postId: post.props.id, title: post.props.title }),
+    );
     return { id: post.props.id };
   }
 }
@@ -164,7 +170,7 @@ const SaveUserUseCase = UseCase.context<
   { input: StandardSchemaV1 }
 >().parseInput();
 
-class SaveUser extends SaveUserUseCase('user.save', {
+class SaveUser extends SaveUserUseCase('users.save', {
   input: saveUserInput,
 }) {
   async execute(

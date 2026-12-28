@@ -51,7 +51,7 @@ Search for an existing port before adding one. A second seam is a second `Port(.
 
 ## What is not a port
 
-A port is a job with more than one implementation: memory in a test, Redis in the API, Resend for mail. Shared logic that has one correct implementation is an [application service](application-service.md), even though it calls ports. Requiring organization membership loads a user and runs `User.requireMember`. That script belongs in `features/posts/services/`. `Port('Membership')` lets an adapter skip the entity. Do not put that check on the request context either.
+A port is a job with more than one implementation: memory in a test, Redis in the API, Resend for mail. Shared logic that has one correct implementation is an [application service](application-service.md), even though it calls ports. Requiring organization membership loads a user and runs `User.requireMember`. That script belongs in `services/`. `Port('Membership')` lets an adapter skip the entity. Do not put that check on the request context either.
 
 ## API
 

@@ -50,7 +50,7 @@ class PublishPost extends UseCase('posts.publish') {
 
 The methods are whatever this seam needs. A repository might offer `get` and `save`. `get` returns `null` for a missing row, and the use case throws the catalog error. A publisher might offer only `publish`. A mail port might offer `send`. The use case depends on the port class. The composition root passes adapters on `deps`: `new PublishPost({ posts, events })`.
 
-A port is a job with more than one implementation. Shared logic that has one correct implementation is an [application service](/hexok/concepts/application-service/), even though it calls ports. Requiring organization membership is that kind of script. It lives in `features/posts/services/`. `Port('Membership')` lets an adapter skip the entity.
+A port is a job with more than one implementation. Shared logic that has one correct implementation is an [application service](/hexok/concepts/application-service/), even though it calls ports. Requiring organization membership is that kind of script. It lives in `services/`. `Port('Membership')` lets an adapter skip the entity.
 
 ## API
 

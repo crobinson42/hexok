@@ -34,6 +34,7 @@ import { composeUsers } from '#features/users/compose.js';
 import type { AuthenticatedUseCase } from '#shared/authenticated-use-case.js';
 import { InternalUseCase } from '#shared/internal-use-case.js';
 import type { WebhookPublisher } from '#shared/ports/webhook-publisher.js';
+import { Membership } from '#shared/services/membership.js';
 import { InMemoryOrganizations } from '#testing/in-memory-organizations.js';
 import { InMemoryPosts } from '#testing/in-memory-posts.js';
 import { InMemorySubscribers } from '#testing/in-memory-subscribers.js';
@@ -52,9 +53,11 @@ const ctx = { caller: { userId: 'ada' } };
 const unsigned = {} as UseCase.Ctx<typeof AuthenticatedUseCase>;
 
 function demoIdentity() {
+  const users = new InMemoryUsers(demoTenancyUsers);
   return {
-    users: new InMemoryUsers(demoTenancyUsers),
+    users,
     organizations: new InMemoryOrganizations([demoOrganization]),
+    membership: new Membership({ users }),
   };
 }
 
@@ -72,7 +75,7 @@ function postsApp(input: {
   const identity = demoIdentity();
   return composePosts({
     posts: input.posts,
-    users: input.users ?? identity.users,
+    membership: new Membership({ users: input.users ?? identity.users }),
     organizations: input.organizations ?? identity.organizations,
     domainEvents: input.domainEvents ?? new RecordingDomainEvents(),
     logger: input.logger ?? new NoopLogger(),
@@ -81,7 +84,10 @@ function postsApp(input: {
 
 function savePost(
   posts: InMemoryPosts,
-  identity: ReturnType<typeof demoIdentity> = demoIdentity(),
+  identity: Pick<
+    ReturnType<typeof demoIdentity>,
+    'users' | 'organizations'
+  > = demoIdentity(),
 ) {
   return postsApp({
     posts,
@@ -128,7 +134,7 @@ function withDelivery(input: {
   const sent = senders(input.email, input.sms, input.logger);
   return composePosts({
     posts: new InMemoryPosts(),
-    users: demoIdentity().users,
+    membership: demoIdentity().membership,
     organizations: demoIdentity().organizations,
     domainEvents: new RecordingDomainEvents(),
     logger: sent.logger,
@@ -176,13 +182,15 @@ function appApi(input: {
     users: input.users,
   });
   const accounts = composeUsers({ users: input.users });
+  const membership = new Membership({ users: input.users });
   const orgs = composeOrganizations({
     organizations: input.organizations,
     users: input.users,
+    membership,
   });
   const posts = composePosts({
     posts: new InMemoryPosts(),
-    users: input.users,
+    membership,
     organizations: input.organizations,
     domainEvents: input.domainEvents,
     logger: input.logger,
@@ -472,7 +480,7 @@ describe('organizations', () => {
     ]);
   });
 
-  it('adds a member without checking the caller belongs', async () => {
+  it('adds a member when the caller belongs to the organization', async () => {
     const users = new InMemoryUsers([
       ...demoTenancyUsers,
       { id: 'cam', name: 'Cam', organizationIds: [] },
@@ -481,12 +489,40 @@ describe('organizations', () => {
     const member = await composeOrganizations({
       organizations,
       users,
+      membership: new Membership({ users }),
     }).addMember.execute(ctx, {
       organizationId: 'hexok',
       userId: 'cam',
     });
 
     expect(member.props.organizationIds).toEqual(['hexok']);
+  });
+
+  it('refuses to add a member when the caller does not belong', async () => {
+    const users = new InMemoryUsers([
+      { id: 'ada', name: 'Ada', organizationIds: [] },
+    ]);
+    await expectDomainCode('NotAMember', () =>
+      composeOrganizations({
+        organizations: new InMemoryOrganizations([demoOrganization]),
+        users,
+        membership: new Membership({ users }),
+      }).addMember.execute(ctx, {
+        organizationId: 'hexok',
+        userId: 'ada',
+      }),
+    );
+    const stored = await users.get('ada');
+    expect(stored?.props.organizationIds).toEqual([]);
+  });
+
+  it('asks for sign-in before it checks the input', async () => {
+    await expectDomainCode('SignInRequired', () =>
+      composeOrganizations(demoIdentity()).addMember.execute(unsigned, {
+        organizationId: '',
+        userId: '',
+      }),
+    );
   });
 
   it('refuses a second membership of the same organization', async () => {
@@ -500,10 +536,12 @@ describe('organizations', () => {
   });
 
   it('refuses create when the caller user is missing', async () => {
+    const users = new InMemoryUsers();
     await expectDomainCode('UserNotFound', () =>
       composeOrganizations({
-        users: new InMemoryUsers(),
+        users,
         organizations: new InMemoryOrganizations(),
+        membership: new Membership({ users }),
       }).createOrganization.execute(ctx, { name: 'New Co' }),
     );
   });

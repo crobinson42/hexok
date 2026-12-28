@@ -19,10 +19,13 @@ function requireCaller({ ctx }: { ctx: AuthenticatedCtx }): void {
   if (ctx.caller === undefined) throw DomainError.SignInRequired();
 }
 
-/** Post writes, logout, and who-am-i. `.parseInput()` runs before the caller guard. */
+/**
+ * Every signed-in call. The caller guard runs before `.parseInput()`, so an
+ * anonymous caller gets `SignInRequired` and never the input's schema issues.
+ */
 export const AuthenticatedUseCase = UseCase.context<
   AuthenticatedCtx,
   InputSpec
 >()
-  .parseInput()
-  .guard(requireCaller);
+  .guard(requireCaller)
+  .parseInput();

@@ -4,8 +4,8 @@ import type { SmsSender } from '@hexok/sms';
 import type { DomainEventPublisher } from '#shared/ports/domain-event-publisher.js';
 import type { OrganizationRepository } from '#shared/ports/organization-repository.js';
 import type { SubscriberRepository } from '#shared/ports/subscriber-repository.js';
-import type { UserRepository } from '#shared/ports/user-repository.js';
 import type { WebhookPublisher } from '#shared/ports/webhook-publisher.js';
+import type { Membership } from '#shared/services/membership.js';
 import { CommitPublishedPost } from './api/commands/commit-published-post.js';
 import { PublishPost } from './api/commands/publish-post.js';
 import { SavePost } from './api/commands/save-post.js';
@@ -17,12 +17,11 @@ import { SubscriberPostPublishedWebhookHandler } from './event-handlers/subscrib
 import { SubscriberPostUnpublishedWebhookHandler } from './event-handlers/subscriber-post-unpublished-webhook.js';
 import type { PostRepository } from './ports/post-repository.js';
 import { PublishDuePosts } from './scheduled/publish-due-posts.js';
-import { Membership } from './services/membership.js';
 
 /** Ports the posts use cases share. `logger` is here because `PublishDuePosts` logs and does not send. */
 export type PostsDeps = {
   posts: PostRepository;
-  users: UserRepository;
+  membership: Membership;
   organizations: OrganizationRepository;
   domainEvents: DomainEventPublisher;
   logger: Logger;
@@ -53,7 +52,6 @@ export function composePosts(
 }
 
 function postsCore(deps: PostsDeps) {
-  const membership = new Membership({ users: deps.users });
   const commit = new CommitPublishedPost({
     posts: deps.posts,
     domainEvents: deps.domainEvents,
@@ -61,17 +59,17 @@ function postsCore(deps: PostsDeps) {
   return {
     savePost: new SavePost({
       posts: deps.posts,
-      membership,
+      membership: deps.membership,
       organizations: deps.organizations,
     }),
     publishPost: new PublishPost({
       posts: deps.posts,
-      membership,
+      membership: deps.membership,
       commit,
     }),
     unpublishPost: new UnpublishPost({
       posts: deps.posts,
-      membership,
+      membership: deps.membership,
       domainEvents: deps.domainEvents,
     }),
     commitPublishedPost: commit,

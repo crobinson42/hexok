@@ -357,6 +357,16 @@ describe('hexok check', () => {
     ]);
   });
 
+  it('reads the code with @typescript/typescript6 beside typescript 7', async () => {
+    const { check } = await project({
+      ...single,
+      'node_modules/typescript/index.js': 'module.exports = {};',
+      'node_modules/@typescript/typescript6/index.js': `module.exports = require(${JSON.stringify(typescript)});`,
+    });
+
+    expect((await check()).code).toBe(0);
+  });
+
   it('refuses what it cannot check', async () => {
     const empty = await project({ 'package.json': '{}', 'src/a.ts': '' });
     // A compiler package without the JavaScript API.
@@ -376,7 +386,7 @@ describe('hexok check', () => {
     });
     expect(await bare.check()).toMatchObject({
       code: 2,
-      stderr: expect.stringContaining('Install typescript'),
+      stderr: expect.stringContaining('npm i -D @typescript/typescript6'),
     });
   });
 });

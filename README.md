@@ -18,6 +18,8 @@ This project uses hexok. Before you add, move, or review backend code, or use a 
 
 `npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in this repository at the installed tag, or from [llms.txt](https://crobinson42.github.io/hexok/llms.txt).
 
+`npx hexok check` reports code that breaks the architecture rules: a file in the wrong directory, an import that crosses a boundary, or I/O outside an adapter. It is optional. Add it to the `lint` script. A project with old violations records them with `--baseline`, and `hexok-check.json` holds exceptions. See [architecture.md](packages/hexok/agent/hexok/architecture.md).
+
 The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add crobinson42/hexok` is optional.
 
 ```ts

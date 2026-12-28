@@ -77,7 +77,7 @@ export async function runCheck(argv: string[], io: CheckIo): Promise<number> {
   const ts = loadTypeScript(io.cwd);
   if (ts === undefined) {
     io.stderr.write(
-      'hexok check reads code with the TypeScript 5 or 6 compiler API of the project. Install typescript.\n',
+      'hexok check needs a TypeScript 5 or 6 API to read the code. With typescript 7, run npm i -D @typescript/typescript6. Without typescript, install it.\n',
     );
     return 2;
   }
@@ -198,16 +198,21 @@ function count(amount: number, noun: string): string {
   return `${amount} ${noun}${amount === 1 ? '' : 's'}`;
 }
 
-/** The project's own compiler, so `hexok` depends on none. */
+/**
+ * The project's own compiler, so `hexok` depends on none. `typescript` 7 has no
+ * JavaScript API to parse with. Microsoft publishes the version 6 one beside it.
+ */
 function loadTypeScript(cwd: string): TypeScriptApi | undefined {
-  try {
-    const loaded: unknown = createRequire(join(cwd, 'package.json'))(
-      'typescript',
-    );
-    return isTypeScriptApi(loaded) ? loaded : undefined;
-  } catch {
-    return undefined;
+  const require = createRequire(join(cwd, 'package.json'));
+  for (const name of ['typescript', '@typescript/typescript6']) {
+    try {
+      const loaded: unknown = require(name);
+      if (isTypeScriptApi(loaded)) return loaded;
+    } catch {
+      // Not installed. Try the next one.
+    }
   }
+  return undefined;
 }
 
 function isTypeScriptApi(value: unknown): value is TypeScriptApi {

@@ -159,7 +159,7 @@ Before you finish:
 
 ## The check
 
-`npx hexok check` reads the project's TypeScript files and reports each place that breaks a rule in this file. Run it from the repository root. It finds every package with one of the two layouts, up to three directories down. Put it in the `lint` script, so CI runs it. It uses the project's own `typescript`, and it changes no file.
+`npx hexok check` reads the project's TypeScript files and reports each place that breaks a rule in this file. Run it from the repository root. It finds every package with one of the two layouts, up to three directories down. Put it in the `lint` script, so CI runs it. It uses the project's own `typescript`. A project on `typescript` 7 also installs `@typescript/typescript6`, because version 7 has no API the check can use. A plain run changes no file.
 
 | Rule | It reports |
 | --- | --- |

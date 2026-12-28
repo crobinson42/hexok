@@ -121,17 +121,18 @@ async function main(): Promise<void> {
     stdout: { write: (chunk) => nodeStdout.write(chunk) },
     stderr: { write: (chunk) => nodeStderr.write(chunk) },
   };
+  const [command, ...rest] = process.argv.slice(2);
+  const isCheck = command === 'check';
   try {
-    const [command, ...rest] = process.argv.slice(2);
-    process.exitCode =
-      command === 'check'
-        ? await runCheck(rest, io)
-        : await runInit(process.argv.slice(2), io);
+    process.exitCode = isCheck
+      ? await runCheck(rest, io)
+      : await runInit(process.argv.slice(2), io);
   } catch (error) {
     nodeStderr.write(
       `${error instanceof Error ? error.message : String(error)}\n`,
     );
-    process.exitCode = 1;
+    // For the check, 1 means violations.
+    process.exitCode = isCheck ? 2 : 1;
   }
 }
 

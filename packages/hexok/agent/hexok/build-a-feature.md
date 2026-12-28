@@ -84,4 +84,4 @@ Do not add a broker only to create a second process. Do not move the handler's w
 
 Put each test beside the file it tests. Build the feature through its `compose` with the in-memory fakes from `testing/`. Cover the story, each refusal, a caller who may not do it, and a handler that receives the same event twice.
 
-Then walk the list under "Check your work" in [architecture.md](architecture.md), and run the project's lint, type check, and tests.
+Then walk the list under "Check your work" in [architecture.md](architecture.md), and run `npx hexok check` and the project's lint, type check, and tests.

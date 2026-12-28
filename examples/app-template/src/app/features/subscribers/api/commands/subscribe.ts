@@ -65,7 +65,7 @@ export class SubscribeToPosts extends PublicUseCase('subscribers.subscribe', {
     }
     const webhookUrl = webhookUrlOf(channels, input.url);
     if (webhookUrl !== undefined) {
-      await rejectUnsafeUrl(this.deps.checkWebhookUrl, webhookUrl);
+      await this.#rejectUnsafeUrl(webhookUrl);
     }
     const subscriber = SubscriberEntity.create({
       id: randomUUID(),
@@ -91,6 +91,17 @@ export class SubscribeToPosts extends PublicUseCase('subscribers.subscribe', {
     );
     return subscriber;
   }
+
+  async #rejectUnsafeUrl(url: string): Promise<void> {
+    try {
+      await this.deps.checkWebhookUrl(url);
+    } catch (error) {
+      if (WebhookError.is(error) && error.code === 'UnsafeUrl') {
+        throw DomainError.WebhookUrlRejected({ reason: error.data.reason });
+      }
+      throw error;
+    }
+  }
 }
 
 function webhookUrlOf(
@@ -100,20 +111,6 @@ function webhookUrlOf(
   if (!channels.includes('webhook')) return undefined;
   if (url === undefined || url === '') throw DomainError.WebhookRequiresUrl();
   return url;
-}
-
-async function rejectUnsafeUrl(
-  check: CheckWebhookUrl,
-  url: string,
-): Promise<void> {
-  try {
-    await check(url);
-  } catch (error) {
-    if (WebhookError.is(error) && error.code === 'UnsafeUrl') {
-      throw DomainError.WebhookUrlRejected({ reason: error.data.reason });
-    }
-    throw error;
-  }
 }
 
 function normalizeChannels(

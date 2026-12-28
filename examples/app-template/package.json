@@ -43,7 +43,7 @@
     "start:worker": "node dist/servers/composition/worker.js",
     "test": "vitest run",
     "type-check": "tsc --noEmit -p tsconfig.check.json",
-    "lint": "biome check .",
+    "lint": "biome check . && node ../../packages/hexok/dist/init.js check",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {

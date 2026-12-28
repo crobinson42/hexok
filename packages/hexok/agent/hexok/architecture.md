@@ -87,7 +87,7 @@ Dependencies point inward: servers, then infra, then app, then domain.
 - `domain/` imports `hexok`, the schema library, and pure libraries.
 - `app/` also imports the `@hexok/*` packages named for a capability, such as `@hexok/email` or `@hexok/logger`. It uses their ports and types. It does not construct their adapters.
 - Only `infra/` and `servers/` import a driver, a vendor SDK, or a `@hexok/*` package named for a technology, such as `@hexok/queue-redis`.
-- Only a process entry reads `process.env`. It passes the record to `config/`.
+- Only a process entry or a file in `config/` reads `process.env`. `config/` parses it, and everything else receives typed values.
 - Import across directories with `#data/*`, `#shared/*`, `#features/*`, and the same alias for each other directory. Relative imports stay inside one feature. The aliases are the same in both layouts.
 - Production code does not import `testing/`.
 
@@ -155,4 +155,27 @@ Before you finish:
 - Each state change is in a command. Each command checks that the caller may do it.
 - Each handler can run twice for the same event without doing the work twice.
 - Tests sit beside the file they test.
-- The project's own architecture check passes, when it has one. Fix the code. Do not add an exception to its baseline.
+- `npx hexok check` passes, and so does the project's own architecture check when it has one. Fix the code. Do not add an entry to a baseline.
+
+## The check
+
+`npx hexok check` reads the project's TypeScript files and reports each place that breaks a rule in this file. Run it from the repository root. It finds every package with one of the two layouts, up to three directories down. Put it in the `lint` script, so CI runs it. It uses the project's own `typescript`, and it changes no file.
+
+| Rule | It reports |
+| --- | --- |
+| `layout`, `missing-compose` | A directory that is not in the layout, and a feature without `compose.ts` |
+| `name` | A vague name, or one that is not kebab-case |
+| `one-export`, `service-class` | A second exported class or function in a file, and a function in `services/` |
+| `placement` | An entity, event, port, adapter, handler, or use case in the wrong directory |
+| `token` | A use case or handler token that is not `<feature>.<action>` in camelCase |
+| `execute-method` | `execute` as a class field, which skips the guard and hooks |
+| `import-direction`, `testing-import` | An import that points outward, or production code that imports `testing/` |
+| `feature-import`, `feature-cycle` | An import from another feature, except the type of an internal use case, and a cycle |
+| `relative-import` | A relative import that leaves its feature or directory |
+| `library` | A driver, a vendor SDK, or a technology adapter imported by the domain or the application |
+| `env` | `process.env` outside a process entry and `config/` |
+| `function-port` | A free function that takes a port |
+
+It does not know every I/O library, and it cannot see whether a class name fits, a rule sits on the right entity, or a command checks its caller. Read the list above for those.
+
+A project with old violations records them once with `npx hexok check --baseline`. That writes `hexok-baseline.json`. Commit it. After that a new violation fails, and so does an entry that no longer happens. Run the same command to remove fixed entries. It never adds one to an existing file. A handler's token is its consumer group, so leave an old one in the baseline until you plan that change.

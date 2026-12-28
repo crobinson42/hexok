@@ -18,7 +18,7 @@ The running shape is a person who creates a blog post and publishes it. Subscrib
 | A rule across entities, no I/O | Policy, a pure function | `policies/` |
 | A contract for I/O, and the I/O | Port, adapter | `ports/`, `adapters/<technology>/` |
 
-Read [hexok/architecture.md](hexok/architecture.md) before you add, move, rename, or review backend code. It has the full table, the layouts, the import rules, the names, and a checklist. Do not bring in another architecture pattern.
+Read [hexok/architecture.md](hexok/architecture.md) before you add, move, rename, or review backend code. It has the full table, the layouts, the import rules, the names, and a checklist. `npx hexok check` reports the code that breaks them. Do not bring in another architecture pattern.
 
 ## How to use this
 

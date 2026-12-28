@@ -16,6 +16,8 @@ This project uses hexok. Before you add, move, or review backend code, or use a 
 
 `npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in this repository at the installed tag, or from [llms.txt](https://crobinson42.github.io/hexok/llms.txt).
 
+`npx hexok check` checks a project against the rules in `agent/hexok/architecture.md`: where a file goes, what it is called, and what it may import. It prints `path:line  rule  message` for each violation and exits 1. Add it to the `lint` script. A project with old violations runs `npx hexok check --baseline` once and commits `hexok-baseline.json`. New violations still fail. It reads the code with the project's own `typescript` and needs no configuration.
+
 The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add crobinson42/hexok` is optional.
 
 The root [README](../../README.md) shows the shape. Tokens and schemas are arguments of each primitive, so they cannot be forgotten. `execute`, `handle`, and port methods are abstract, so a missing method is a compiler error on the class. `start`, `stop`, `parse`, and `set` are concrete methods you can override.

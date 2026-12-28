@@ -16,6 +16,8 @@ The worker sends webhooks with `@hexok/webhooks`. `PostPublishedWebhookHandler` 
 
 Only the worker sends mail and SMS, so only the worker entry parses the mail and SMS config. `composition/http.ts` and `composition/worker.ts` each read `process.env` once and pass that record to `config/`. Factories take the parsed values. HTTP does not parse mail, SMS, or `WEBHOOK_URL`. Mail defaults to Resend. `RESEND_API_KEY` and `FROM_EMAIL` are required. `RESEND_SANDBOX=1` rewrites recipients to `delivered@resend.dev`. `EMAIL_PROVIDER=mailgun` needs `MAILGUN_API_KEY`, `MAILGUN_DOMAIN`, and `FROM_EMAIL`. SMS defaults to the console. `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM` select Twilio. Each process keeps its own `MemoryQuarantine`. The Redis queue, Resend, Mailgun, and Twilio adapters park outages there. Console SMS does not. A park in the worker is not visible to HTTP. `SENTRY_DSN` and `NEW_RELIC_LICENSE_KEY` add those loggers beside JSON lines on stdout. Vendor SDKs load only when that env is set.
 
+`npm run lint` also runs `hexok check`, which fails when a file is in the wrong directory or imports the wrong layer. This template runs it from the repository. In your own project the script is `biome check . && hexok check`.
+
 The package is one tree with four role folders. A feature folder holds that feature's use cases, handlers, jobs, ports, and `compose.ts`.
 
 ```

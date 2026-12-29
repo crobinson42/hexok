@@ -190,11 +190,23 @@ describe('hexok check', () => {
           "export class TagSaved extends Event('tags.saved', s) {}",
         [`${feature}/api/queries/on-saved.ts`]:
           "export class OnSaved extends EventHandler('posts.onSaved', o) {}",
+        [`${feature}/api/commands/recount.ts`]: internal(
+          'Recount',
+          'posts.recount',
+        ),
+        [`${feature}/api/internal/recount.ts`]: internal(
+          'Recount',
+          'posts.recount',
+        ),
+        [`${feature}/api/internal/rename.ts`]:
+          "export class Rename extends PublicUseCase('posts.rename') {}",
         // An adapter's own stored record is not domain data.
         'src/infra/adapters/mongo/lease.ts':
           "export class Lease extends Entity('Lease', s) {}",
       },
       [
+        `placement ${feature}/api/commands/recount.ts`,
+        `placement ${feature}/api/internal/rename.ts`,
         `placement ${feature}/api/queries/on-saved.ts`,
         `placement ${feature}/services/tag-saved.ts`,
         `placement ${feature}/tag.ts`,
@@ -203,23 +215,23 @@ describe('hexok check', () => {
     [
       'a token that does not start with the feature or is not camelCase',
       {
-        [`${feature}/api/commands/a.ts`]: internal('A', 'post.a'),
-        [`${feature}/api/commands/b.ts`]: internal('B', 'posts.do-b'),
-        [`${feature}/api/commands/c.ts`]: internal('C', 'posts.c.d'),
+        [`${feature}/api/internal/a.ts`]: internal('A', 'post.a'),
+        [`${feature}/api/internal/b.ts`]: internal('B', 'posts.do-b'),
+        [`${feature}/api/internal/c.ts`]: internal('C', 'posts.c.d'),
       },
       [
-        `token ${feature}/api/commands/a.ts`,
-        `token ${feature}/api/commands/b.ts`,
-        `token ${feature}/api/commands/c.ts`,
+        `token ${feature}/api/internal/a.ts`,
+        `token ${feature}/api/internal/b.ts`,
+        `token ${feature}/api/internal/c.ts`,
       ],
     ],
     [
       'execute as a class field',
       {
-        [`${feature}/api/commands/a.ts`]:
+        [`${feature}/api/internal/a.ts`]:
           "export class A extends InternalUseCase('posts.a') { execute = async () => {}; }",
       },
-      [`execute-method ${feature}/api/commands/a.ts`],
+      [`execute-method ${feature}/api/internal/a.ts`],
     ],
     [
       'an import that points outward',
@@ -292,15 +304,15 @@ describe('hexok check', () => {
       'another feature, except the type of an internal use case',
       {
         'src/app/features/tags/compose.ts': '',
-        'src/app/features/tags/api/commands/add-tag.ts': internal(
+        'src/app/features/tags/api/internal/add-tag.ts': internal(
           'AddTag',
           'tags.add',
         ),
         'src/app/features/tags/tag-title.ts': '',
         [`${feature}/a.ts`]:
-          "import type { AddTag } from '#features/tags/api/commands/add-tag.js';",
+          "import type { AddTag } from '#features/tags/api/internal/add-tag.js';",
         [`${feature}/b.ts`]:
-          "import { AddTag } from '#features/tags/api/commands/add-tag.js';",
+          "import { AddTag } from '#features/tags/api/internal/add-tag.js';",
         [`${feature}/c.ts`]:
           "import type { T } from '#features/tags/tag-title.js';",
       },
@@ -310,18 +322,18 @@ describe('hexok check', () => {
       'features that import each other',
       {
         'src/app/features/tags/compose.ts': '',
-        'src/app/features/tags/api/commands/add-tag.ts': internal(
+        'src/app/features/tags/api/internal/add-tag.ts': internal(
           'AddTag',
           'tags.add',
-          "import type { Count } from '#features/posts/api/queries/count.js';",
+          "import type { Count } from '#features/posts/api/internal/count.js';",
         ),
-        [`${feature}/api/queries/count.ts`]: internal(
+        [`${feature}/api/internal/count.ts`]: internal(
           'Count',
           'posts.count',
-          "import type { AddTag } from '#features/tags/api/commands/add-tag.js';",
+          "import type { AddTag } from '#features/tags/api/internal/add-tag.js';",
         ),
       },
-      [`feature-cycle ${feature}/api/queries/count.ts`],
+      [`feature-cycle ${feature}/api/internal/count.ts`],
     ],
   ])('reports %s', async (_, files, expected) => {
     const { check } = await project({ ...single, ...files });

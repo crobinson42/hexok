@@ -17,7 +17,8 @@ Take the first row that matches.
 | Is a fixed set of values, such as roles or plan tiers | Constant | `data/constants/` |
 | Says that something happened | Event | `data/events/`, and the event catalog |
 | Is a named refusal | Error catalog member | `data/errors/` |
-| Is one action a caller or another use case triggers | Use case | `features/<feature>/api/commands/` or `api/queries/` |
+| Is one action a caller triggers | Use case | `features/<feature>/api/commands/` or `api/queries/` |
+| Is one action that only other use cases, handlers, or jobs trigger | Internal use case | `features/<feature>/api/internal/` |
 | Reacts to one event | Event handler | `features/<feature>/event-handlers/` |
 | Runs on a schedule | Scheduled use case | `features/<feature>/scheduled/` |
 | Names I/O that a use case, handler, or service needs | Port | `ports/` |
@@ -53,6 +54,7 @@ src/
     features/<feature>/
       api/commands/        use cases that change state
       api/queries/         use cases that read state
+      api/internal/        use cases that only other code in the application calls
       event-handlers/
       scheduled/
       ports/
@@ -118,7 +120,7 @@ The base class says who may call a use case. Keep these families in `shared/`:
 
 Signing in is not permission. A use case that reads or changes something owned by a user or an organization also checks that this caller may do it.
 
-An internal use case lives in `api/commands/` or `api/queries/`, by what it does. Its base class marks it internal. No gateway exposes it.
+An internal use case lives in `api/internal/`, whether it changes state or reads it. It extends `InternalUseCase`, and only such a class goes in that directory. No gateway exposes it.
 
 ## Dependencies of one class
 
@@ -152,7 +154,7 @@ Before you finish:
 - No file in `domain/` or `app/` imports a driver, a technology adapter, or `infra/`.
 - No feature imports another feature, except the type of an internal use case.
 - No free function takes a port.
-- Each state change is in a command. Each command checks that the caller may do it.
+- Each state change a caller triggers is in a command. Each command checks that the caller may do it.
 - Each handler can run twice for the same event without doing the work twice.
 - Tests sit beside the file they test.
 - `npx hexok check` passes, and so does the project's own architecture check when it has one. Fix the code. Do not add a baseline entry or an exception unless the person you work for agrees to it.

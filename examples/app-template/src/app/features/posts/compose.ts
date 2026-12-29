@@ -6,10 +6,10 @@ import type { OrganizationRepository } from '#shared/ports/organization-reposito
 import type { SubscriberRepository } from '#shared/ports/subscriber-repository.js';
 import type { WebhookPublisher } from '#shared/ports/webhook-publisher.js';
 import type { Membership } from '#shared/services/membership.js';
-import { CommitPublishedPost } from './api/commands/commit-published-post.js';
 import { PublishPost } from './api/commands/publish-post.js';
 import { SavePost } from './api/commands/save-post.js';
 import { UnpublishPost } from './api/commands/unpublish-post.js';
+import { CommitPublishedPost } from './api/internal/commit-published-post.js';
 import { EmailSubscribersHandler } from './event-handlers/email-subscribers.js';
 import { EmailUnpublishedHandler } from './event-handlers/email-unpublished.js';
 import { PostPublishedWebhookHandler } from './event-handlers/post-published-webhook.js';

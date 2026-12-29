@@ -117,8 +117,12 @@ function expectedPlace(
   if (factory === 'ScheduledUseCase') {
     return folders.includes('scheduled') ? undefined : 'scheduled/';
   }
+  const isInternal = folders[0] === 'api' && folders[1] === 'internal';
+  if (factory === 'InternalUseCase') {
+    return isInternal ? undefined : 'api/internal/';
+  }
   if (factory.endsWith('UseCase')) {
-    return folders.includes('api')
+    return folders.includes('api') && !isInternal
       ? undefined
       : 'api/commands/ or api/queries/';
   }

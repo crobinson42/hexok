@@ -2,7 +2,7 @@ import type { Logger } from '@hexok/logger';
 import type { UseCase } from 'hexok';
 import type { InternalUseCase } from '#shared/internal-use-case.js';
 import { ScheduledUseCase } from '#shared/scheduled-use-case.js';
-import type { CommitPublishedPost } from '../api/commands/commit-published-post.js';
+import type { CommitPublishedPost } from '../api/internal/commit-published-post.js';
 import type { PostRepository } from '../ports/post-repository.js';
 
 /**

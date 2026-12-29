@@ -6,7 +6,7 @@ import { AuthenticatedUseCase } from '#shared/authenticated-use-case.js';
 import { InternalUseCase } from '#shared/internal-use-case.js';
 import type { Membership } from '#shared/services/membership.js';
 import type { PostRepository } from '../../ports/post-repository.js';
-import type { CommitPublishedPost } from './commit-published-post.js';
+import type { CommitPublishedPost } from '../internal/commit-published-post.js';
 
 /** `emailSubscribers` defaults to false. A missing `publishAt` publishes now. */
 export const publishPostInput = z.object({

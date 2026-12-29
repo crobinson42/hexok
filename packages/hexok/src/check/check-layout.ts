@@ -81,9 +81,9 @@ function misplaced({ area, folders }: CodePlace): string | undefined {
   }
   if (area !== 'features' || first === undefined) return undefined;
   if (first === 'api') {
-    return second === 'commands' || second === 'queries'
+    return ['commands', 'queries', 'internal'].includes(second ?? '')
       ? undefined
-      : 'A use case goes in api/commands/ or api/queries/';
+      : 'A use case goes in api/commands/, api/queries/, or api/internal/';
   }
   return featureFolders.includes(first)
     ? undefined

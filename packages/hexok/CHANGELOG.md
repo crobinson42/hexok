@@ -1,5 +1,21 @@
 # hexok
 
+## 2.6.0
+
+### Minor Changes
+
+- [#107](https://github.com/crobinson42/hexok/pull/107) [`64b2e51`](https://github.com/crobinson42/hexok/commit/64b2e5145c9115cb6e2a6c1e738cfc990d41d634) Thanks [@crobinson42](https://github.com/crobinson42)! - `npx hexok check` checks a project against the architecture reference: layout, names, tokens, import direction, imports between features, and where I/O and `process.env` may appear. It works for the one-package and the two-package layout and uses the project's own `typescript`, or `@typescript/typescript6` beside version 7. `--baseline` records the violations a project already has, so only new ones fail. An optional `hexok-check.json` makes naming and folder rules warnings, and accepts a rule break in chosen files with a reason.
+
+### Patch Changes
+
+- [#107](https://github.com/crobinson42/hexok/pull/107) [`803742f`](https://github.com/crobinson42/hexok/commit/803742fe220a58102d78c91e335d29506aebd0c6) Thanks [@crobinson42](https://github.com/crobinson42)! - The agent docs have an architecture reference, `agent/hexok/architecture.md`. It decides where code goes, what it is called, and what it may import, for a one-package and a two-package project. The entry file starts with a short version of its placement table.
+  
+  The other references now agree with it. Event tokens are `<feature>.<past tense>`, an event payload carries ids instead of the whole entity, a repository `get` returns `null` for a missing row, and a handler expects the same event twice. An application service is described as logic that needs a port.
+  
+  The line `npx hexok` adds now covers adding, moving, and reviewing backend code. A project that already has the line keeps it.
+
+- [#107](https://github.com/crobinson42/hexok/pull/107) [`99b8a9a`](https://github.com/crobinson42/hexok/commit/99b8a9aa6d7acfe97682e2b2ab0578db5591a665) Thanks [@crobinson42](https://github.com/crobinson42)! - A use case from a `UseCase.context` family with a guard or hooks throws when it is constructed and `execute` is a class field. Before, the field replaced the wrapped method, so the guard and the hooks never ran. Declare `execute` as a method.
+
 ## 2.5.5
 
 ### Patch Changes

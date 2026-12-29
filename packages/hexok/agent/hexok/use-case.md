@@ -29,9 +29,12 @@ class PublishPost extends UseCase('posts.publish') {
 
   async execute(input: { id: string }): Promise<{ id: string }> {
     const post = await this.deps.posts.get(input.id);
+    if (post === null) throw BlogError.PostMissing({ id: input.id });
     post.publish(new Date());
     await this.deps.posts.save(post);
-    await this.deps.events.publish(new PostPublished(post.toProps()));
+    await this.deps.events.publish(
+      new PostPublished({ postId: post.props.id, title: post.props.title }),
+    );
     return { id: post.props.id };
   }
 }
@@ -83,9 +86,12 @@ class PublishPost extends ApiUseCase('posts.publish') {
     input: { id: string },
   ): Promise<{ id: string }> {
     const post = await this.deps.posts.get(input.id);
+    if (post === null) throw BlogError.PostMissing({ id: input.id });
     post.publish(new Date());
     await this.deps.posts.save(post);
-    await this.deps.events.publish(new PostPublished(post.toProps()));
+    await this.deps.events.publish(
+      new PostPublished({ postId: post.props.id, title: post.props.title }),
+    );
     return { id: post.props.id };
   }
 }
@@ -125,7 +131,7 @@ class PublishPost extends ActorUseCase('posts.publish', {
 
 When `Spec` has keys, the member is `Factory(token, statics)` and the bag has to satisfy `Spec`. Those entries are copied onto the class as statics. Literals stay narrow. The names `token`, `prototype`, `name`, and `length` stay on the class. Passing one of them is a type error.
 
-`execute` is still required. Annotate `ctx` and `input` on the subclass. A member with no input omits the second parameter. Declare `execute` as a method. Assigning it as a class field, or replacing it after `super()`, skips the guard and the hooks.
+`execute` is still required. Annotate `ctx` and `input` on the subclass. A member with no input omits the second parameter. Declare `execute` as a method. When the family has a guard or hooks, constructing a member that declares `execute` as a class field throws `hexok: <token> must declare execute as a method`. Do not replace a declared `execute` after `super()`. That skips the guard and the hooks.
 
 When the family has no guard and no hooks, `execute` stays unwrapped so a missing method is still a class-site error.
 
@@ -164,7 +170,7 @@ const SaveUserUseCase = UseCase.context<
   { input: StandardSchemaV1 }
 >().parseInput();
 
-class SaveUser extends SaveUserUseCase('user.save', {
+class SaveUser extends SaveUserUseCase('users.save', {
   input: saveUserInput,
 }) {
   async execute(

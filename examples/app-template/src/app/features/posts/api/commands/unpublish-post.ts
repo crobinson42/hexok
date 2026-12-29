@@ -5,8 +5,8 @@ import { DomainError } from '#data/errors/domain.js';
 import { PostUnpublishedEvent } from '#data/events/post-unpublished.js';
 import { AuthenticatedUseCase } from '#shared/authenticated-use-case.js';
 import type { DomainEventPublisher } from '#shared/ports/domain-event-publisher.js';
+import type { Membership } from '#shared/services/membership.js';
 import type { PostRepository } from '../../ports/post-repository.js';
-import type { Membership } from '../../services/membership.js';
 
 export const unpublishPostInput = z.object({
   id: z.string().min(1),

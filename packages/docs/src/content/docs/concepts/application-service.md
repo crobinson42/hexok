@@ -1,9 +1,9 @@
 ---
 title: Application service
-description: Shared app-layer policy that is not I/O. Not a Hexok primitive.
+description: Logic that several use cases share and that needs a port. Not a Hexok primitive.
 ---
 
-An application service is shared policy that several [use cases](/hexok/concepts/use-case/) run, and that is not I/O. Hexok has no `Service()`. The application owns the class.
+An application service is logic that several [use cases](/hexok/concepts/use-case/) share and that needs a port. It calls ports. It does no I/O of its own. Hexok has no `Service()`. The application owns the class.
 
 The [entity](/hexok/concepts/entity/) owns the rule. The service owns the script: load through a [port](/hexok/concepts/port/), run the rule, throw a catalog error. An [adapter](/hexok/concepts/adapter/) does not implement it.
 
@@ -67,7 +67,9 @@ Tests construct the real service with in-memory ports. Do not stub `requireOrgMe
 
 ## What it is not
 
-A [port](/hexok/concepts/port/) is a job with more than one implementation: memory, Redis, Resend. Membership policy has one correct implementation. `Port('Membership')` lets an adapter skip the entity.
+A [port](/hexok/concepts/port/) is a job with more than one implementation: memory, Redis, Resend. The membership check has one correct implementation. `Port('Membership')` lets an adapter skip the entity.
+
+It is not a policy. A policy is a pure function in `policies/`, with no port and no `await`.
 
 It is not an adapter. Adapters live in `adapters/` and implement ports.
 

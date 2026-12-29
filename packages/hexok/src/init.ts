@@ -1,25 +1,28 @@
 #!/usr/bin/env node
 // `hexok` bin: add the one-line pointer to the entry agent doc to a project's
-// AGENTS.md (or CLAUDE.md). This is the package's `bin`, not an export: nothing
-// in the library imports it, so it never reaches a browser bundle. It is the
-// only file in `hexok` that imports `node:` modules, on purpose.
+// AGENTS.md (or CLAUDE.md), or run `hexok check` (`check/`). This is the
+// package's `bin`, not an export: nothing in the library imports it, so it never
+// reaches a browser bundle. Only it and `check/` import `node:` modules, on
+// purpose.
 import { realpathSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { stderr as nodeStderr, stdout as nodeStdout } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { runCheck } from './check/run-check.js';
 
 /** The path an agent reads first; also how an existing pointer is recognised. */
 const ENTRY_PATH = 'node_modules/hexok/agent/hexok.md';
 
-export const POINTER = `This project uses hexok. Before you write a primitive or use a \`@hexok/*\` package, read \`${ENTRY_PATH}\`.`;
+export const POINTER = `This project uses hexok. Before you add, move, or review backend code, or use a \`@hexok/*\` package, read \`${ENTRY_PATH}\`.`;
 
 const USAGE =
   'Usage: npx hexok [--file <AGENTS.md|CLAUDE.md|path>] [--dry-run]   (--file takes a separate argument, not --file=path)\n' +
   '  Adds a one-line pointer to the hexok agent docs to the project instructions file.\n' +
   '  Default file: AGENTS.md if present, else CLAUDE.md if present, else a new AGENTS.md.\n' +
   '  Claude Code reads CLAUDE.md, so use --file CLAUDE.md when you keep both.\n' +
-  '  Safe to re-run: nothing changes when the pointer is already there.\n';
+  '  Safe to re-run: nothing changes when the pointer is already there.\n' +
+  '  npx hexok check checks the project against the architecture rules. See npx hexok check --help.\n';
 
 export type InitIo = {
   cwd: string;
@@ -118,13 +121,18 @@ async function main(): Promise<void> {
     stdout: { write: (chunk) => nodeStdout.write(chunk) },
     stderr: { write: (chunk) => nodeStderr.write(chunk) },
   };
+  const [command, ...rest] = process.argv.slice(2);
+  const isCheck = command === 'check';
   try {
-    process.exitCode = await runInit(process.argv.slice(2), io);
+    process.exitCode = isCheck
+      ? await runCheck(rest, io)
+      : await runInit(process.argv.slice(2), io);
   } catch (error) {
     nodeStderr.write(
       `${error instanceof Error ? error.message : String(error)}\n`,
     );
-    process.exitCode = 1;
+    // For the check, 1 means violations.
+    process.exitCode = isCheck ? 2 : 1;
   }
 }
 

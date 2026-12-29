@@ -14,7 +14,7 @@ A post is an id, a title, a body, and a published flag. That shape shows up on t
 
 ## How to use it
 
-Define the post once. The entity and the published-post event both take `PostSchema`. At a trust boundary, `parse` turns unknown JSON into the typed output.
+Define the post once. The entity takes `PostSchema`. The published-post event has its own smaller schema. At a trust boundary, `parse` turns unknown JSON into the typed output.
 
 ```ts
 const post = PostSchema.parse({

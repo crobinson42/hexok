@@ -61,7 +61,8 @@ const RESERVED_STATICS: ReadonlySet<string> = new Set([
  * Family of use cases that receive a caller context on `execute`.
  * Returns a factory: a token, or a token and statics when `Spec` has keys.
  * `execute` is required; annotate it on the subclass — callers see those types.
- * A guard and hooks, when set, run around that method.
+ * A guard and hooks, when set, run around that method. Constructing a member
+ * that declares `execute` as a class field then throws.
  * Statics are application data copied onto the class.
  * {@link ContextFactory.parseInput} validates `spec.input` and passes the schema output to `execute`.
  * A guard may return `{ input }` to replace the value later stages see.
@@ -457,6 +458,13 @@ function installExecute<Ctx, Spec>(
   };
   // Own property would shadow this and recurse.
   const execute = prototype.execute;
+  // A class field is assigned after this constructor and would replace the
+  // wrapped method, so the guard and the hooks would never run.
+  if (typeof execute !== 'function') {
+    throw new Error(
+      `hexok: ${token} must declare execute as a method. A class field skips the guard and the hooks`,
+    );
+  }
 
   Object.defineProperty(instance, 'execute', {
     configurable: true,

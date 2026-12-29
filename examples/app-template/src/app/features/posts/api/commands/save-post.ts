@@ -5,8 +5,8 @@ import { PostEntity } from '#data/entities/post.js';
 import { DomainError } from '#data/errors/domain.js';
 import { AuthenticatedUseCase } from '#shared/authenticated-use-case.js';
 import type { OrganizationRepository } from '#shared/ports/organization-repository.js';
+import type { Membership } from '#shared/services/membership.js';
 import type { PostRepository } from '../../ports/post-repository.js';
-import type { Membership } from '../../services/membership.js';
 
 export const savePostInput = z.object({
   id: z.string().min(1).optional(),

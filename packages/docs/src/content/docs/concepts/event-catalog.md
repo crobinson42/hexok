@@ -15,21 +15,23 @@ class BlogEvents extends EventCatalog('blog', {
 
 A use case has a `PostPublished` object. A queue, a log, or another process needs something it can store: a key and a payload. The catalog is the agreement on which events exist, and the two conversions between those forms. `message` turns an instance into `{ key, payload }`. `parse` turns that message back into the event class, checking the payload with the event's schema.
 
-The map key and the event token are different strings on purpose. `postPublished` is the name in the catalog and on the wire message. `post.published` is the token on the class, the same string you passed to `Event`.
+The map key and the event token are different strings on purpose. `postPublished` is the name in the catalog and on the wire message. `posts.published` is the token on the class, the same string you passed to `Event`.
 
 ## How it's used
 
-The publisher port accepts any instance from the catalog. The adapter that talks to a transport calls `message` on the way out and `parse` on the way in. A handler then receives the event object.
+The publisher port accepts any instance from the catalog. An adapter that sends the whole catalog over one topic calls `message` on the way out and `parse` on the way in. An adapter with one topic per event sends `event.payload` to the topic `event.token` and parses with that event class. A handler then receives the event object.
 
 ```ts
-const message = BlogEvents.message(new PostPublished(post.toProps()))
-// { key: 'postPublished', payload: { id, title, body, published } }
+const message = BlogEvents.message(
+  new PostPublished({ postId: post.props.id, title: post.props.title }),
+)
+// { key: 'postPublished', payload: { postId, title } }
 
 const event = BlogEvents.parse(message)
 await emailSubscribers.handle(event)
 ```
 
-An adapter that owns a queue sends `message` and, on the other side, runs `parse` before it calls the handler. `BlogEvents.get('postPublished').token` is `'post.published'`.
+`BlogEvents.get('postPublished').token` is `'posts.published'`.
 
 Narrow one entry when a function handles a single key: `EventInstance<typeof BlogEvents, 'postPublished'>` and `EventMessage<typeof BlogEvents, 'postPublished'>`.
 

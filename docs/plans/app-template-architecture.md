@@ -167,7 +167,7 @@ Say: hexok does not parse unless the factory calls `.parseInput()` or a guard re
 These are explicit. They are not silent.
 
 - **One package.** Rule 3's two-package split does not apply. No `src/index.ts` barrel. Subpath imports are how adapters and `edge/` reach use cases, ports, and data. Rule 8's "main export" is that import surface.
-- **Internal use cases live in `api/commands/` or `api/queries/`.** The user required this. It overrides the rule 4 sentence "api/ holds only use cases a caller invokes." Exposure stays on the base class (`InternalUseCase`, `ScheduledUseCase`). `posts/internal/` is deleted.
+- **Internal use cases live in `api/commands/` or `api/queries/`.** (Replaced on 2026-12-28: they live in `api/internal/`. See `packages/hexok/agent/hexok/architecture.md`.) The user required this. It overrides the rule 4 sentence "api/ holds only use cases a caller invokes." Exposure stays on the base class (`InternalUseCase`, `ScheduledUseCase`). `posts/internal/` is deleted.
 - **`ScheduledUseCase`, `AuthenticatedUseCase`, `PublicUseCase`, and `InternalUseCase` live in `shared/`.** They are base classes, not feature behavior. Putting `ScheduledUseCase` under `posts/` would make the next feature import `posts`. A comment in `shared/scheduled-use-case.ts` states that. This is the allowed deviation from "do not promote until a second consumer."
 
 ### Names

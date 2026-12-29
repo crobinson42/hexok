@@ -14,7 +14,7 @@ The use case that publishes a post is finished once the post is saved and the ev
 
 ## How to use it
 
-`EmailSubscribers` loads the subscriber list and sends one mail per address. The published post is `event.payload`.
+`EmailSubscribers` loads the subscriber list and sends one mail per address. `event.payload` has the post's id and title.
 
 ```ts
 class EmailSubscribers extends EventHandler('posts.emailSubscribers', PostPublished) {
@@ -38,11 +38,13 @@ class EmailSubscribers extends EventHandler('posts.emailSubscribers', PostPublis
 
 Annotate `event` with `PostPublished`. An unannotated `handle(event)` is implicit `any`. Keep `handle` a method.
 
-A process that shares the API's memory can pass the instance straight to `handle`. A worker in another process can parse with `handler.event.parse` when the message is that event's payload, or read a catalog message, run `BlogEvents.parse`, and then call `handle`. Subscription, ack, and retry belong to that adapter. The application sets `maxDeliveries` on `subscribe`. The adapter enforces it. The lease stays on the adapter. The instance `token` and `event` are the same values as the statics.
+A queue delivers at least once, so `handle` can run twice for one event. Make the second run change nothing. Check the current state first, or pass an idempotency key built from the event's ids, such as `posts.published:<postId>:<subscriberId>`.
+
+A process that shares the API's memory can pass the instance straight to `handle`. A worker in another process parses first. Use `handler.event.parse` when each event has its own topic, and the message is that event's payload. Use `BlogEvents.parse` when one topic carries `{ key, payload }` messages for the whole catalog. Subscription, ack, and retry belong to that adapter. The application sets `maxDeliveries` on `subscribe`. The adapter enforces it. The lease stays on the adapter. The instance `token` and `event` are the same values as the statics.
 
 One handler is bound to one event class. A second event is a second handler.
 
-A static field such as `groupId` is yours to read when you subscribe the handler. Hexok does not read it. Same group string is one competing consumer set only for a real broker. Different groups each receive the event. An in-memory adapter may ignore the group.
+The consumer group is the handler's token, unless the class sets `static group`. The application reads that field when it subscribes the handler. Hexok does not read it. Same group string is one competing consumer set only for a real broker. Different groups each receive the event. An in-memory adapter may ignore the group.
 
 ## API
 

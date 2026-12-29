@@ -15,6 +15,7 @@ import { composeOrganizations } from '#features/organizations/compose.js';
 import { composePosts } from '#features/posts/compose.js';
 import { composeSubscribers } from '#features/subscribers/compose.js';
 import { composeUsers } from '#features/users/compose.js';
+import { Membership } from '#shared/services/membership.js';
 import { createPublishers } from './domain-event-publishers.js';
 import { createRuntime } from './runtime.js';
 import { createSessions } from './sessions.js';
@@ -55,10 +56,11 @@ export async function main(env: Env): Promise<void> {
     users,
   });
   const accounts = composeUsers({ users });
-  const orgs = composeOrganizations({ organizations, users });
+  const membership = new Membership({ users });
+  const orgs = composeOrganizations({ organizations, users, membership });
   const posts = composePosts({
     posts: runtime.posts,
-    users,
+    membership,
     organizations,
     domainEvents,
     logger: runtime.logger,

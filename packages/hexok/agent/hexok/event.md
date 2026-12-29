@@ -3,7 +3,12 @@
 An event is a fact the application records, such as "this post was published." Name it and give it the schema of its payload. `new` stores a payload you already typed. `parse` checks an unknown value and then constructs the event.
 
 ```ts
-class PostPublished extends Event('post.published', PostSchema) {}
+const postPublishedSchema = z.object({
+  postId: z.string(),
+  title: z.string(),
+});
+
+class PostPublished extends Event('posts.published', postPublishedSchema) {}
 ```
 
 Register the class on an event catalog when a publisher and a subscriber need to agree on the set. An event handler performs the work that follows from one event.
@@ -17,21 +22,19 @@ Publishing a post saves the post. Emailing subscribers is a consequence, and it 
 The use case constructs the event from the post it just saved and hands it to a publisher port. The handler later reads `event.payload`.
 
 ```ts
-class PostPublished extends Event('post.published', PostSchema) {}
-
 await events.publish(
   new PostPublished({
-    id: post.props.id,
+    postId: post.props.id,
     title: post.props.title,
-    body: post.props.body,
-    published: true,
   }),
 );
 ```
 
 `new PostPublished(...)` trusts that object. When the payload arrives as unknown JSON, the boundary uses `PostPublished.parse(value)`, or the catalog's `parse` for a `{ key, payload }` message.
 
-The string `'post.published'` is the event's token. A catalog map key, such as `postPublished`, is a separate name.
+The payload carries ids and the few facts a handler needs. It is not a copy of the entity. A handler that needs current data loads it by id, because the entity can change before the handler runs.
+
+The string `'posts.published'` is the event's token. It is `<feature>.<past tense>`. A catalog map key, such as `postPublished`, is a separate name.
 
 ## API
 
@@ -48,7 +51,7 @@ The class has the type `EventClass<Token, S>`, and an instance has the type `Eve
 | `event.token` | The same literal as the static token. |
 | `event.payload` | The payload. |
 
-A rejected `parse` throws `CodedError` with code `VALIDATION` and the message `hexok: post.published validation failed`.
+A rejected `parse` throws `CodedError` with code `VALIDATION` and the message `hexok: posts.published validation failed`.
 
 Override `parse` when the boundary needs to preprocess the value. `parse` uses the class it was called on, so a catalog `parse` still returns the registered subclass and `instanceof` holds.
 

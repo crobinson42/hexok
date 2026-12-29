@@ -4,9 +4,9 @@ A blog API with two Node processes sharing Redis.
 
 `SavePost` creates or updates a post and assigns an id when the caller omits one. `PublishPost` and `UnpublishPost` use `PostEntity`. `PublishPost` takes `emailSubscribers` and an optional `publishAt`. With no `publishAt`, or a time that is not in the future, it publishes now and emits `PostPublishedEvent`. A future `publishAt` stores status `scheduled` and emits nothing. `PublishDuePosts` publishes those posts once `publishAt` has passed, using the stored `emailSubscribers` flag. `UnpublishPost` publishes `PostUnpublishedEvent` for a live post. On a scheduled post it cancels the time and emits nothing. The worker `EmailSubscribersHandler` loads subscribers when that flag is true and sends on each subscriber's channels through `EmailSender` and `SmsSender`. `EmailUnpublishedHandler` does the same with a removal subject. `SubscriberReminder` lists subscribers and sends its own reminder once a day. `SubscribeToPosts` stores an email and a channel list (`email`, `sms`, `webhook`, or a combination) and publishes `SubscriberJoinedEvent` only for a new address. Omitted `channels` means email. SMS requires `phone`. Webhook requires `url`. The app generates a `whsec_` secret with `generateSecret()` and returns it on the subscriber. A product shows that secret once and encrypts it at rest. This template returns it on every subscribe for that email. A second subscribe does not change channels, the URL, or the secret. `channels: ["webhook"]` sends no email and no SMS. The subscribe key is `(organizationId, email)`. HTTP calls `checkUrl` before save, with the same `httpsOnly` and `allowPrivate` as the worker, and does not start the sender. `WelcomeSubscriberHandler` reads the joined event and sends on those channels. A rejected email is logged and the list continues. `Unavailable` and `RateLimited` from mail still throw, so the queue retries. Any SMS error is logged. Each send sets an idempotency key from the event and the subscriber id, not the address. Resend dedupes on that key. Mailgun does not.
 
-Signed-in use cases extend `AuthenticatedUseCase`. Every call passes `AuthenticatedCtx`, `{ caller: { userId } }`. The family guard throws `SignInRequired` when `caller` is missing, so `execute` treats it as present. Login, create user, and subscribe extend `PublicUseCase`. That family passes `PublicCtx`, `{ caller?: { userId } }`. HTTP builds that bag from the `Authorization` header. No `caller` is an anonymous request. Use cases never import `@hexok/auth`, and the caller carries no token or session id. `Login` checks the password, loads the user, and returns the caller. A missing user is `InvalidCredentials`. The gateway calls `toJwt`, which stores a session id and signs it. `fromJwt` reads that id and loads the caller before a procedure runs. `Logout` does not see the token. The gateway calls `revoke`. `WhoAmI` returns the user, including `organizationIds`. The session still stores `{ userId }`. `CreateUser` stores an identity. It does not set a password. `CreateOrganization` adds the caller as a member. `AddMember` does not check that the caller belongs to the organization. Posts and subscribers store `organizationId`. `SavePost`, `PublishPost`, and `UnpublishPost` take `Membership` on `deps` and refuse `NotAMember` when the caller does not belong to that organization. `Membership` lives in `features/posts/services/`. It is not a port. Redis does not implement it. Subscribe stays public and names the organization. The post does not store the caller. `StaticCredentials` accepts `ada` and `bea`, both with password `password`. HTTP seeds those users and organization `hexok` when they are missing. A product replaces the credentials adapter and stores a hash. Each API command and query declares an input schema next to its class, such as `publishPostInput`, and passes it as `{ input }` to its family. `AuthenticatedUseCase` and `PublicUseCase` call `.parseInput()`, so `execute` receives the schema output. Callers of `execute` see the schema input. `emailSubscribers` defaults to false. Omitted `channels` arrive as `['email']`. `phone` and `url` are trimmed. A bad shape throws `VALIDATION` with the schema issues. The RPC contract uses the same schema, so a bad request fails with 422 before the use case runs. ts-pf types a procedure input as the schema output, so a typed client passes `emailSubscribers` and `channels`. A JSON body may omit them. Business rules, such as SMS requiring a phone, stay in `execute` as `DomainError`.
+Signed-in use cases extend `AuthenticatedUseCase`. Every call passes `AuthenticatedCtx`, `{ caller: { userId } }`. The family guard throws `SignInRequired` when `caller` is missing, so `execute` treats it as present. Login, create user, and subscribe extend `PublicUseCase`. That family passes `PublicCtx`, `{ caller?: { userId } }`. HTTP builds that bag from the `Authorization` header. No `caller` is an anonymous request. Use cases never import `@hexok/auth`, and the caller carries no token or session id. `Login` checks the password, loads the user, and returns the caller. A missing user is `InvalidCredentials`. The gateway calls `toJwt`, which stores a session id and signs it. `fromJwt` reads that id and loads the caller before a procedure runs. `Logout` does not see the token. The gateway calls `revoke`. `WhoAmI` returns the user, including `organizationIds`. The session still stores `{ userId }`. `CreateUser` stores an identity. It does not set a password. `CreateOrganization` adds the caller as a member. `AddMember` refuses `NotAMember` when the caller does not belong to the organization. Posts and subscribers store `organizationId`. `SavePost`, `PublishPost`, and `UnpublishPost` take `Membership` on `deps` and refuse `NotAMember` when the caller does not belong to that organization. `Membership` lives in `shared/services/`, because posts and organizations both use it. It is not a port. Redis does not implement it. Subscribe stays public and names the organization. The post does not store the caller. `StaticCredentials` accepts `ada` and `bea`, both with password `password`. HTTP seeds those users and organization `hexok` when they are missing. A product replaces the credentials adapter and stores a hash. Each API command and query declares an input schema next to its class, such as `publishPostInput`, and passes it as `{ input }` to its family. `AuthenticatedUseCase` checks the caller and then calls `.parseInput()`. `PublicUseCase` calls `.parseInput()`. So `execute` receives the schema output. Callers of `execute` see that same type. `emailSubscribers` defaults to false. Omitted `channels` arrive as `['email']`. `phone` and `url` are trimmed. A bad shape throws `VALIDATION` with the schema issues. The RPC contract uses the same schema, so a bad request fails with 422 before the use case runs. ts-pf types a procedure input as the schema output, so a typed client passes `emailSubscribers` and `channels`. A JSON body may omit them. Business rules, such as SMS requiring a phone, stay in `execute` as `DomainError`.
 
-Internal use cases extend `InternalUseCase` and live in `api/commands/` or `api/queries/`. Scheduled use cases extend `ScheduledUseCase(token, schedule)`. `execute` accepts only the context from `InternalUseCase.call()`. That context carries a symbol private to `shared/internal-use-case.ts`. The guard rejects any other context, so a request body cannot call these use cases. `registration()` builds the cron job and passes `InternalUseCase.call(signal)` on each tick. The signal aborts before the lock expires. A tick stops when it sees that. The worker calls `schedule.register(reminder.registration())`.
+Internal use cases extend `InternalUseCase` and live in `api/internal/`. Scheduled use cases extend `ScheduledUseCase(token, schedule)`. `execute` accepts only the context from `InternalUseCase.call()`. That context carries a symbol private to `shared/internal-use-case.ts`. The guard rejects any other context, so a request body cannot call these use cases. `registration()` builds the cron job and passes `InternalUseCase.call(signal)` on each tick. The signal aborts before the lock expires. A tick stops when it sees that. The worker calls `schedule.register(reminder.registration())`.
 
 `features/<feature>/compose.ts` builds that feature's services, use cases, handlers, and jobs from ports. `composition/http.ts` and `composition/worker.ts` build the adapters and shared services, then call each `compose`. HTTP omits delivery, so it never reads the mail or SMS env. The worker passes delivery and receives the handlers and `SubscriberReminder`. `edge/contract.ts` is the [ts-pf](https://github.com/crobinson42/ts-pf) contract. `apiContract` lists each procedure with its use case input schema and its output schema. Every procedure declares the same client-facing domain errors. `edge/api-app.ts` implements it. Each procedure calls one use case. `edge/http-handler.ts` serves `apiContract` at `/rpc`. It is one fetch function, so srvx, Bun, Deno, or Hono can host it. `composition/http.ts` starts it with srvx. Each domain event goes to its own Redis stream through `@hexok/queue`. The topic is the event token (`posts.published`, `posts.unpublished`, `subscribers.joined`). The payload is the event payload. Webhook event types stay `post.published`, `subscriber.post.published`, `subscriber.post.unpublished`, `subscriber.welcome`, and `subscriber.reminder`. `composition/worker.ts` subscribes once per handler. The topic is `handler.event.token`. The consumer group is the handler token (`posts.emailSubscribers`, `posts.emailUnpublished`, `subscribers.welcome`, `posts.postPublishedWebhook`, `posts.subscriberPostPublishedWebhook`, `posts.subscriberPostUnpublishedWebhook`), unless the handler class sets `static group`. Same group on one topic competes. The worker throws when two handler classes share a topic and group. A different group gets its own copy. `handler.event.parse` validates the payload. A payload that `parse` throws on is logged, parked in the worker's `MemoryQuarantine` with `source` `domain-events`, `operation` `deliver`, and `subject` `topic:id`, and dropped, so it is not retried. That park is in process memory, and a restart loses it. A deployment passes a durable `Quarantine`. When the park fails, the delivery throws and the queue retries it. A thrown `handle` retries until `maxDeliveries`. The worker passes `'unlimited'` because its quarantine is in-process. A finite ceiling would acknowledge the entry and park it somewhere that does not survive a restart. HTTP does not send mail.
 
@@ -16,28 +16,30 @@ The worker sends webhooks with `@hexok/webhooks`. `PostPublishedWebhookHandler` 
 
 Only the worker sends mail and SMS, so only the worker entry parses the mail and SMS config. `composition/http.ts` and `composition/worker.ts` each read `process.env` once and pass that record to `config/`. Factories take the parsed values. HTTP does not parse mail, SMS, or `WEBHOOK_URL`. Mail defaults to Resend. `RESEND_API_KEY` and `FROM_EMAIL` are required. `RESEND_SANDBOX=1` rewrites recipients to `delivered@resend.dev`. `EMAIL_PROVIDER=mailgun` needs `MAILGUN_API_KEY`, `MAILGUN_DOMAIN`, and `FROM_EMAIL`. SMS defaults to the console. `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM` select Twilio. Each process keeps its own `MemoryQuarantine`. The Redis queue, Resend, Mailgun, and Twilio adapters park outages there. Console SMS does not. A park in the worker is not visible to HTTP. `SENTRY_DSN` and `NEW_RELIC_LICENSE_KEY` add those loggers beside JSON lines on stdout. Vendor SDKs load only when that env is set.
 
-The package is one tree. A feature folder holds that feature's use cases, handlers, jobs, ports, and `compose.ts`.
+`npm run lint` also runs `hexok check`, which fails when a file is in the wrong directory or imports the wrong layer. This template runs it from the repository. In your own project the script is `biome check . && hexok check`.
+
+The package is one tree with four role folders. A feature folder holds that feature's use cases, handlers, jobs, ports, and `compose.ts`.
 
 ```
-src/data/         entities, schemas, events, errors
-src/shared/       ports and families used by more than one feature
-src/features/     one folder per feature
-src/testing/      in-memory fakes
-src/adapters/     Redis, queue, auth, SMS, webhooks
-src/composition/  composition root, HTTP, and the worker
-src/config/       parses the environment into typed values
-src/edge/         API contract, procedures, error mapping, HTTP handler
+src/domain/data/          entities, schemas, events, errors
+src/app/shared/           ports and families used by more than one feature
+src/app/features/         one folder per feature
+src/infra/adapters/       Redis, queue, auth, SMS, webhooks
+src/infra/testing/        in-memory fakes
+src/servers/composition/  composition root, HTTP, and the worker
+src/servers/config/       parses the environment into typed values
+src/servers/edge/         API contract, procedures, error mapping, HTTP handler
 
-src/shared/
+src/app/shared/
   authenticated-use-case.ts    AuthenticatedUseCase
   public-use-case.ts           PublicUseCase
   internal-use-case.ts         InternalUseCase
   scheduled-use-case.ts        ScheduledUseCase
 
-src/features/posts/services/
+src/app/shared/services/
   membership.ts                requireOrgMember: load the user, run User.requireMember
 
-src/features/
+src/app/features/
   auth/compose.ts
   auth/api/commands/           login, logout
   auth/api/queries/            who-am-i
@@ -45,19 +47,20 @@ src/features/
   users/api/queries/           get-user
   organizations/api/commands/  create-organization, add-member
   organizations/api/queries/   list-mine
-  posts/api/commands/          save, publish, unpublish, commit-published
+  posts/api/commands/          save, publish, unpublish
+  posts/api/internal/          commit-published
   posts/event-handlers/        email and SMS after publish and unpublish, webhooks
   posts/scheduled/             publish-due-posts
   subscribers/api/commands/    subscribe
   subscribers/event-handlers/  welcome after subscribe
   subscribers/scheduled/       subscriber-reminder
 
-src/composition/
+src/servers/composition/
   http.ts                      HTTP process entry
   worker.ts                    worker process entry
   shutdown.ts                  stop on SIGINT and SIGTERM
 
-src/edge/
+src/servers/edge/
   contract.ts                  apiContract, shared with TypeScript clients
   api-app.ts                   createApiApp
   http-handler.ts              createHttpHandler: /rpc as one fetch function
@@ -169,7 +172,7 @@ An error is `{"ok": false, "error": {"code", "message", "data"?}}`. Clients swit
 | `Unauthenticated`: a token the authenticator rejects, or a scheme other than `Bearer` | 401 |
 | `InvalidCredentials`: `auth/login` with an unknown user, a missing user record, or a wrong password | 401 |
 | `SignInRequired`: a signed-in procedure with no caller | 401 |
-| `NotAMember`: a post write for an organization the caller does not belong to | 403 |
+| `NotAMember`: a post write or a new member for an organization the caller does not belong to | 403 |
 | `PostNotFound`, `UserNotFound`, `OrganizationNotFound`, or a procedure that does not exist | 404 |
 | `AlreadyPublished`, `NotPublished`, `NotScheduled`, `UserAlreadyExists`, `AlreadyMember` | 409 |
 | `VALIDATION`: shape, including a channel name other than `email`, `sms`, or `webhook` | 422 |

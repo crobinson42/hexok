@@ -62,9 +62,9 @@ class MongoPosts extends Adapter(PostRepository) {
     super()
   }
 
-  override async get(id: string): Promise<Post> {
+  override async get(id: string): Promise<Post | null> {
     const doc = await this.deps.collection.findOne({ _id: id })
-    if (doc === null) throw BlogError.PostMissing()
+    if (doc === null) return null
     return this.deps.posts.fromModel(doc)
   }
 

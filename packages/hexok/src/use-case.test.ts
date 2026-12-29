@@ -840,4 +840,40 @@ describe('UseCase.context', () => {
     // @ts-expect-error parseInput requires spec.input
     plain.parseInput();
   });
+
+  it('refuses a guarded member that declares execute as a class field', () => {
+    const Guarded = UseCase.context<ApiContext>().guard(() => {
+      throw new Error('unauthorized');
+    });
+    const Hooked = UseCase.context<ApiContext>().hooks({
+      preExecute: () => undefined,
+    });
+    class GuardedField extends Guarded('user.find') {
+      override execute = async (): Promise<string> => 'ran';
+    }
+    class HookedField extends Hooked('user.list') {
+      override execute = async (): Promise<string> => 'ran';
+    }
+
+    expect(() => new GuardedField()).toThrow(
+      'hexok: user.find must declare execute as a method',
+    );
+    expect(() => new HookedField()).toThrow(
+      'hexok: user.list must declare execute as a method',
+    );
+  });
+
+  it('runs the guard for a member that inherits execute', async () => {
+    const Guarded = UseCase.context<ApiContext>().guard(() => {
+      throw new Error('unauthorized');
+    });
+    class Find extends Guarded('user.find') {
+      async execute(): Promise<string> {
+        return 'ran';
+      }
+    }
+    class FindAgain extends Find {}
+
+    await expect(new FindAgain().execute()).rejects.toThrow('unauthorized');
+  });
 });

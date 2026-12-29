@@ -13,11 +13,11 @@ Zod, Valibot, ArkType, and any other Standard Schema library are passed straight
 
 ## Why it exists
 
-A post is an id, a title, a body, and a published flag. That shape shows up on the entity, on the event that says the post was published, and at the edge where a request body arrives. One named schema is the definition those sites share. The name is what appears in the failure message, so a rejected post is distinguishable from a rejected subscriber.
+A post is an id, a title, a body, and a published flag. That shape shows up on the entity, in the stored row, and at the edge where a request body arrives. One named schema is the definition those sites share. The name is what appears in the failure message, so a rejected post is distinguishable from a rejected subscriber.
 
 ## How it's used
 
-Define the post once. The entity and the published-post event both take `PostSchema`. At a trust boundary, `parse` turns unknown JSON into the typed output.
+Define the post once. The entity takes `PostSchema`. The published-post event has its own smaller schema. At a trust boundary, `parse` turns unknown JSON into the typed output.
 
 ```ts
 const post = PostSchema.parse({

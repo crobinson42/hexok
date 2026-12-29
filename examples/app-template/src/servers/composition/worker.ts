@@ -10,6 +10,7 @@ import { webhookEndpointConfig } from '#config/webhook-endpoint-config.js';
 import { webhookSendConfig } from '#config/webhook-send-config.js';
 import { composePosts } from '#features/posts/compose.js';
 import { composeSubscribers } from '#features/subscribers/compose.js';
+import { Membership } from '#shared/services/membership.js';
 import { createChannelDeliveryServices } from './channel-delivery.js';
 import { createPublishers } from './domain-event-publishers.js';
 import { createRuntime } from './runtime.js';
@@ -48,7 +49,7 @@ export async function main(env: Env): Promise<void> {
   const { domainEvents } = createPublishers(runtime);
   const posts = composePosts({
     posts: runtime.posts,
-    users: runtime.users,
+    membership: new Membership({ users: runtime.users }),
     organizations: runtime.organizations,
     domainEvents,
     logger: runtime.logger,

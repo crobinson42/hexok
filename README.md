@@ -13,10 +13,12 @@ npm i hexok
 The `hexok` npm package ships plain markdown for coding agents at `node_modules/hexok/agent/hexok.md`. It matches the installed version, and nothing syncs it. It lists every `@hexok/*` package, including ones this project has not installed, and links the concept references and the build steps. Add this line to `AGENTS.md`, or to `CLAUDE.md`, which Claude Code reads:
 
 ```md
-This project uses hexok. Before you write a primitive or use a `@hexok/*` package, read `node_modules/hexok/agent/hexok.md`.
+This project uses hexok. Before you add, move, or review backend code, or use a `@hexok/*` package, read `node_modules/hexok/agent/hexok.md`.
 ```
 
 `npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in this repository at the installed tag, or from [llms.txt](https://crobinson42.github.io/hexok/llms.txt).
+
+`npx hexok check` reports code that breaks the architecture rules: a file in the wrong directory, an import that crosses a boundary, or I/O outside an adapter. It is optional. Add it to the `lint` script. A project with old violations records them with `--baseline`, and `hexok-check.json` holds exceptions. See [architecture.md](packages/hexok/agent/hexok/architecture.md).
 
 The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add crobinson42/hexok` is optional.
 
@@ -31,13 +33,13 @@ import { Adapter, Entity, Errors, Event, EventCatalog, EventHandler, Mapper, Por
 | `Port` | `Port('UserRepository')` | the abstract methods you declare on the port |
 | `Adapter` | `Adapter(UserRepository)` | every abstract port method; override `start` / `stop` when you need them |
 | `Mapper` | `Mapper('mongo.User', User, mongoUserSchema)` | `fromSource` and `toSource`; adapters call `toModel` and `fromModel` |
-| `UseCase` | `UseCase('user.create')` | `execute`. Pass ports through the constructor. `UseCase.context` is the family factory |
-| `Event` | `Event('user.created', UserSchema)` | the token and the payload schema are arguments |
+| `UseCase` | `UseCase('users.create')` | `execute`. Pass ports through the constructor. `UseCase.context` is the family factory |
+| `Event` | `Event('users.created', UserSchema)` | the token and the payload schema are arguments |
 | `EventCatalog` | `EventCatalog('domain', { userCreated })` | the token and the event map are arguments |
-| `EventHandler` | `EventHandler('on.user.created', UserCreated)` | `handle` |
+| `EventHandler` | `EventHandler('users.sendWelcome', UserCreated)` | `handle` |
 | `Errors` | `Errors('domain', { BlankName: { message } })` | each key is a factory; throw the error it returns |
 
-`Result`, `CodedError`, and Standard Schema helpers ship next to the primitives. `EventInstance<typeof DomainEvents>` is the catalog's event objects. A use case publishes `new UserCreated(...)`. `EventMessage<typeof DomainEvents>` is `{ key, payload }` for an adapter. `DomainEvents.message` and `DomainEvents.parse` convert between them. Pass a catalog key as the second type argument to keep one entry. `Event` returns an `EventClass` and `EventCatalog` returns an `EventCatalogClass`, so a `.d.ts` file prints those names instead of each class body. HTTP, gateways, and composition do not. A use case receives its ports in the constructor, and the application constructs that use case. Reusable policy that is not I/O is an application service the app owns. It is not a Port and not a hexok primitive.
+`Result`, `CodedError`, and Standard Schema helpers ship next to the primitives. `EventInstance<typeof DomainEvents>` is the catalog's event objects. A use case publishes `new UserCreated(...)`. `EventMessage<typeof DomainEvents>` is `{ key, payload }` for an adapter. `DomainEvents.message` and `DomainEvents.parse` convert between them. Pass a catalog key as the second type argument to keep one entry. `Event` returns an `EventClass` and `EventCatalog` returns an `EventCatalogClass`, so a `.d.ts` file prints those names instead of each class body. HTTP, gateways, and composition do not. A use case receives its ports in the constructor, and the application constructs that use case. Logic that several use cases share and that needs a port is an application service the app owns. It is not a Port and not a hexok primitive.
 
 ```ts
 class DomainError extends Errors('domain', {
@@ -65,7 +67,7 @@ class InMemoryUsers extends Adapter(UserRepository) {
   override async save(user: User): Promise<void> { /* ... */ }
 }
 
-class CreateUser extends UseCase('user.create') {
+class CreateUser extends UseCase('users.create') {
   constructor(private readonly deps: { users: UserRepository }) { super() }
   async execute(input: { id: string; name: string; email: string }): Promise<User> {
     const existing = await this.deps.users.get(input.id)
@@ -84,7 +86,7 @@ The string you pass is the token. Its type is that string literal. A subclass do
 
 `static abstract` is not part of TypeScript, so a base class cannot force a subclass to fill in a static field. Hexok therefore takes the token and the schema as arguments of the primitive. Required behavior is an abstract instance method: omit `execute`, omit a port method on an adapter, or omit `fromSource` or `toSource` on a mapper, and the error is on that class.
 
-`UseCase.context` returns a factory for one family. `UseCase('user.create')` is unchanged: `execute(input)`, ports in the constructor. `StandardSchemaV1`, `Infer`, `InferInput`, and `InferSchema` are exported from `hexok`. `Infer` is a schema's output. `InferInput` is its input. Zod and the other Standard Schema libraries satisfy `StandardSchemaV1`.
+`UseCase.context` returns a factory for one family. `UseCase('users.create')` is unchanged: `execute(input)`, ports in the constructor. `StandardSchemaV1`, `Infer`, `InferInput`, and `InferSchema` are exported from `hexok`. `Infer` is a schema's output. `InferInput` is its input. Zod and the other Standard Schema libraries satisfy `StandardSchemaV1`.
 
 `@hexok/typebox` adapts a `typebox` 1 schematic to that same interface. `typebox(schema)` infers `Static`. `typeboxDecode(schema)` infers `StaticDecode` and decodes.
 
@@ -107,7 +109,7 @@ const ApiUseCase = UseCase.context<
     },
   })
 
-class FindUsers extends ApiUseCase('user.find', {
+class FindUsers extends ApiUseCase('users.find', {
   input: z.object({ query: z.string() }),
   permission: 'users.read',
 }) {

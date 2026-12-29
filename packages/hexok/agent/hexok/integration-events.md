@@ -57,7 +57,7 @@ The use case publishes after its save succeeds, as it does a domain event. When 
 Each handler is an `EventHandler` for one message. The worker entry subscribes them.
 
 ```ts
-class ProjectPost extends EventHandler('project-post', PostPublished) {
+class ProjectPost extends EventHandler('posts.projectPost', PostPublished) {
   constructor(private readonly deps: { readonly posts: PostProjection }) {
     super();
   }

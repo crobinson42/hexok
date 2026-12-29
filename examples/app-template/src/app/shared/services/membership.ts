@@ -3,7 +3,7 @@ import type { UserRepository } from '#shared/ports/user-repository.js';
 
 /**
  * Shared membership policy. Loads the user and runs `User.requireMember`.
- * Post writes take this on `deps`. It is not a port.
+ * Post writes and `AddMember` take this on `deps`. It is not a port.
  */
 export class Membership {
   constructor(private readonly deps: { users: UserRepository }) {}

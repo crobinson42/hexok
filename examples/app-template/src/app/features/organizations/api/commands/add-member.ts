@@ -5,6 +5,7 @@ import { DomainError } from '#data/errors/domain.js';
 import { AuthenticatedUseCase } from '#shared/authenticated-use-case.js';
 import type { OrganizationRepository } from '#shared/ports/organization-repository.js';
 import type { UserRepository } from '#shared/ports/user-repository.js';
+import type { Membership } from '#shared/services/membership.js';
 
 export const addMemberInput = z.object({
   organizationId: z.string().min(1),
@@ -13,10 +14,7 @@ export const addMemberInput = z.object({
 
 export type AddMemberInput = z.infer<typeof addMemberInput>;
 
-/**
- * Adds a user to an organization. Does not check that the caller belongs
- * to the organization.
- */
+/** Adds a user to an organization. The caller must already be a member of it. */
 export class AddMember extends AuthenticatedUseCase('organizations.addMember', {
   input: addMemberInput,
 }) {
@@ -24,13 +22,14 @@ export class AddMember extends AuthenticatedUseCase('organizations.addMember', {
     private readonly deps: {
       organizations: OrganizationRepository;
       users: UserRepository;
+      membership: Membership;
     },
   ) {
     super();
   }
 
   async execute(
-    _ctx: UseCase.Ctx<typeof AuthenticatedUseCase>,
+    ctx: UseCase.Ctx<typeof AuthenticatedUseCase>,
     input: z.output<typeof addMemberInput>,
   ): Promise<UserEntity> {
     const organization = await this.deps.organizations.get(
@@ -39,6 +38,10 @@ export class AddMember extends AuthenticatedUseCase('organizations.addMember', {
     if (organization === null) {
       throw DomainError.OrganizationNotFound({ id: input.organizationId });
     }
+    await this.deps.membership.requireOrgMember(
+      ctx.caller.userId,
+      organization.props.id,
+    );
     const user = await this.deps.users.get(input.userId);
     if (user === null) throw DomainError.UserNotFound({ id: input.userId });
     user.addMembership(organization.props.id);

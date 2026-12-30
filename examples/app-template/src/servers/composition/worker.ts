@@ -1,6 +1,10 @@
 import { pathToFileURL } from 'node:url';
+import type { PausableWork } from '@hexok/maintenance';
+import { preflight } from '@hexok/preflight';
 import { assertDistinctHandlerGroups } from '#adapters/queue/distinct-handler-groups.js';
+import { groupOf } from '#adapters/queue/handler-group.js';
 import { subscribeHandler } from '#adapters/queue/subscribe-handler.js';
+import { pingRedis } from '#adapters/redis/ping-redis.js';
 import { emailConfig } from '#config/email-config.js';
 import type { Env } from '#config/env.js';
 import { loggerConfig } from '#config/logger-config.js';
@@ -13,17 +17,23 @@ import { composeSubscribers } from '#features/subscribers/compose.js';
 import { Membership } from '#shared/services/membership.js';
 import { createChannelDeliveryServices } from './channel-delivery.js';
 import { createPublishers } from './domain-event-publishers.js';
+import { startMaintenance } from './maintenance.js';
 import { createRuntime } from './runtime.js';
 import { onShutdown } from './shutdown.js';
 import { createWebhooks } from './webhooks.js';
 
 export async function main(env: Env): Promise<void> {
-  const redis = redisConfig(env);
-  const logs = loggerConfig(env);
-  const email = emailConfig(env);
-  const sms = smsConfig(env);
-  const webhookSend = webhookSendConfig(env);
-  const webhookEndpoint = webhookEndpointConfig(env);
+  // Config comes first, so one run names every variable that is wrong.
+  const { redis, logs, email, sms, webhookSend, webhookEndpoint } =
+    await preflight({
+      redis: () => redisConfig(env),
+      logs: () => loggerConfig(env),
+      email: () => emailConfig(env),
+      sms: () => smsConfig(env),
+      webhookSend: () => webhookSendConfig(env),
+      webhookEndpoint: () => webhookEndpointConfig(env),
+    });
+  await preflight({ redis: (signal) => pingRedis(redis.url, signal) });
   const runtime = await createRuntime({ redis, logger: logs });
   const webhooks = createWebhooks(runtime, {
     ...webhookSend,
@@ -31,15 +41,15 @@ export async function main(env: Env): Promise<void> {
   });
   // Registered before start, so a signal during startup still stops what has started.
   // Domain handlers publish webhooks, so the webhooks queue stops after them.
+  let stopMaintenance: (() => Promise<void>) | undefined;
   onShutdown(runtime.logger, async () => {
+    await stopMaintenance?.();
     await runtime.stop();
     await webhooks.stop();
   });
-  /** Adapters connect in `start`. `register` and `subscribe` need that connection. Scheduled jobs publish to the queue, so the queue starts first and stops last. */
+  // Publishing needs a started queue, so both queues stay started through maintenance. Only the work stops.
   await webhooks.queue.start();
-  await webhooks.webhooks.start();
   await runtime.domainEventsQueue.start();
-  await runtime.scheduleCoordinator.start();
 
   const {
     email: emailSender,
@@ -83,23 +93,44 @@ export async function main(env: Env): Promise<void> {
     posts.subscriberPostUnpublishedWebhook,
   ];
 
-  runtime.scheduleCoordinator.register(subscribers.reminder.registration());
-  runtime.scheduleCoordinator.register(posts.publishDuePosts.registration());
-
   assertDistinctHandlerGroups(domainQueueHandlers);
 
-  const subscriptions: Array<{ topic: string; group: string }> = [];
-  for (const handler of domainQueueHandlers) {
-    subscriptions.push(
-      await subscribeHandler(runtime.domainEventsQueue, handler, {
-        maxDeliveries: 'unlimited',
-        quarantine: runtime.quarantine,
-        logger: runtime.logger,
-      }),
-    );
-  }
-
-  runtime.logger.info('domain events queue subscriptions', { subscriptions });
+  /** Domain handlers publish webhooks and scheduled jobs publish domain events, so each starts after what it feeds and pauses before it. */
+  const work: PausableWork = {
+    async resume() {
+      await webhooks.webhooks.start();
+      const subscriptions: Array<{ topic: string; group: string }> = [];
+      for (const handler of domainQueueHandlers) {
+        subscriptions.push(
+          await subscribeHandler(runtime.domainEventsQueue, handler, {
+            maxDeliveries: 'unlimited',
+            quarantine: runtime.quarantine,
+            logger: runtime.logger,
+          }),
+        );
+      }
+      const schedule = runtime.scheduleCoordinator;
+      await schedule.start();
+      schedule.register(subscribers.reminder.registration());
+      schedule.register(posts.publishDuePosts.registration());
+      runtime.logger.info('worker running', { subscriptions });
+    },
+    async pause() {
+      await runtime.scheduleCoordinator.stop();
+      await Promise.all(
+        domainQueueHandlers.map((handler) =>
+          runtime.domainEventsQueue.unsubscribe(handler.event.token, {
+            consumerGroup: groupOf(handler),
+          }),
+        ),
+      );
+      await webhooks.webhooks.stop();
+      runtime.logger.info('worker paused');
+    },
+  };
+  const { maintenance, stop } = await startMaintenance(runtime);
+  stopMaintenance = stop;
+  await maintenance.pausable(work);
 }
 
 if (

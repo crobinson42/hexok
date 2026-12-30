@@ -1,8 +1,12 @@
 import { pathToFileURL } from 'node:url';
+import { sessionConfig } from '@hexok/auth';
+import { joseConfig } from '@hexok/auth-jose';
+import { preflight } from '@hexok/preflight';
 import { serve } from 'srvx';
 import { demoUsers } from '#adapters/auth/demo-users.js';
 import { seedDemoTenancy } from '#adapters/auth/seed-demo-tenancy.js';
 import { StaticCredentials } from '#adapters/auth/static-credentials.js';
+import { pingRedis } from '#adapters/redis/ping-redis.js';
 import type { Env } from '#config/env.js';
 import { httpConfig } from '#config/http-config.js';
 import { loggerConfig } from '#config/logger-config.js';
@@ -17,27 +21,37 @@ import { composeSubscribers } from '#features/subscribers/compose.js';
 import { composeUsers } from '#features/users/compose.js';
 import { Membership } from '#shared/services/membership.js';
 import { createPublishers } from './domain-event-publishers.js';
+import { startMaintenance } from './maintenance.js';
 import { createRuntime } from './runtime.js';
 import { createSessions } from './sessions.js';
 import { onShutdown } from './shutdown.js';
 import { createWebhookUrlChecker } from './webhook-url-checker.js';
 
 export async function main(env: Env): Promise<void> {
-  const redis = redisConfig(env);
-  const listen = httpConfig(env);
-  const logs = loggerConfig(env);
-  const webhookSend = webhookSendConfig(env);
+  // All of these fail before the server listens. Config comes first, so one run names every variable that is wrong.
+  const { redis, listen, logs, webhookSend, session, token } = await preflight({
+    redis: () => redisConfig(env),
+    listen: () => httpConfig(env),
+    logs: () => loggerConfig(env),
+    webhookSend: () => webhookSendConfig(env),
+    session: () => sessionConfig(env),
+    token: () => joseConfig(env),
+  });
+  await preflight({ redis: (signal) => pingRedis(redis.url, signal) });
   const runtime = await createRuntime({ redis, logger: logs });
-  // Only HTTP reads tokens, so only HTTP builds sessions. A missing secret fails here, before the server listens.
+  // Only HTTP reads tokens, so only HTTP builds sessions.
   const { sessions, store: sessionStore } = createSessions({
-    env,
+    session,
+    token,
     redisUrl: runtime.redisUrl,
     logger: runtime.logger,
   });
   // Registered before start, so a signal during startup still stops what has started.
   let closeServer: (() => Promise<void>) | undefined;
+  let stopMaintenance: (() => Promise<void>) | undefined;
   onShutdown(runtime.logger, async () => {
     await closeServer?.();
+    await stopMaintenance?.();
     await sessionStore.stop();
     await runtime.stop();
   });
@@ -86,12 +100,16 @@ export async function main(env: Env): Promise<void> {
     subscribeToPosts: subscribers.subscribeToPosts,
   };
 
+  const { maintenance, stop } = await startMaintenance(runtime);
+  stopMaintenance = stop;
   const server = serve({
     port: listen.port,
-    fetch: createHttpHandler(createApiApp(api, sessions), {
-      sessions,
-      logger: runtime.logger,
-    }),
+    fetch: maintenance.fetch(
+      createHttpHandler(createApiApp(api, sessions), {
+        sessions,
+        logger: runtime.logger,
+      }),
+    ),
     gracefulShutdown: false,
     silent: true,
   });

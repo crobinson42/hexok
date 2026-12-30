@@ -1,5 +1,8 @@
-import { type Env, sessionConfig } from '@hexok/auth';
-import { JoseSessionToken, joseConfig } from '@hexok/auth-jose';
+import type { SessionConfig } from '@hexok/auth';
+import {
+  JoseSessionToken,
+  type JoseSessionTokenConfig,
+} from '@hexok/auth-jose';
 import { RedisSessionStore } from '@hexok/auth-redis';
 import type { Logger } from '@hexok/logger';
 import { JwtSessions } from '#adapters/auth/jwt-sessions.js';
@@ -10,12 +13,11 @@ import { callerSchema } from '#data/schemas/caller.js';
  * Jose signs that id into a JWT. Start `store` before the first call and
  * stop it on shutdown.
  *
- * `AUTH_TOKEN_SECRETS`, `AUTH_TOKEN_ISSUER`, and `AUTH_TOKEN_AUDIENCE` are
- * required. `AUTH_SESSION_IDLE_SECONDS` and `AUTH_SESSION_ABSOLUTE_SECONDS`
- * default to 30 minutes and 8 hours.
+ * `sessionConfig` and `joseConfig` read the two configs from the environment.
  */
 export function createSessions(options: {
-  env: Env;
+  session: SessionConfig;
+  token: JoseSessionTokenConfig;
   redisUrl: string;
   logger: Logger;
 }): {
@@ -27,8 +29,8 @@ export function createSessions(options: {
     identity: callerSchema,
     keyPrefix: 'app-template:session:',
     logger: options.logger,
-    ...sessionConfig(options.env),
+    ...options.session,
   });
-  const token = new JoseSessionToken(joseConfig(options.env));
+  const token = new JoseSessionToken(options.token);
   return { sessions: new JwtSessions({ store, token }), store };
 }

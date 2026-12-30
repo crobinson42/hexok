@@ -44,6 +44,8 @@ Each package's README is its docs page. A row's cue says when to propose the ins
 | `@hexok/logger` | `@hexok/logger-sentry`, `@hexok/logger-newrelic` | A `Logger` port, in-process adapters, a redacting wrapper, and error and log shippers. |
 | `@hexok/quarantine` | | Parking a failed outbound attempt for a later look. |
 | `@hexok/rate-limit` | `@hexok/rate-limit-redis` | Limit how often a key may act, such as logins, sends, or API calls. A refusal says how long to wait. `MemoryRateLimiter` limits one process. |
+| `@hexok/preflight` | | Startup checks before the server listens: config, database, schema version. Reports every failure at once. |
+| `@hexok/maintenance` | `@hexok/maintenance-redis` | Answering 503 from every process during a migration, on any HTTP server, and pausing workers. |
 | `@hexok/schedule-coordinator` | `@hexok/schedule-coordinator-redis` | Cron jobs that run once across many instances. |
 | `@hexok/auth` | `@hexok/auth-redis` (sessions, one-time codes), `@hexok/auth-jose` (signed tokens) | Proving a credential and resolving the app's own actor. Sessions, and one-time codes for sign-in without a password. The app owns users, roles, and tenants. |
 | `@hexok/integration-events` | | An event that another application, deployed on its own, publishes or consumes. |

@@ -58,18 +58,22 @@ src/app/features/
 src/servers/composition/
   http.ts                      HTTP process entry
   worker.ts                    worker process entry
+  maintenance.ts               follows the maintenance switch
+  maintenance-only.ts          503 process entry, for when HTTP is stopped
   shutdown.ts                  stop on SIGINT and SIGTERM
 
 src/servers/edge/
   contract.ts                  apiContract, shared with TypeScript clients
   api-app.ts                   createApiApp
-  http-handler.ts              createHttpHandler: /rpc as one fetch function
+  http-handler.ts              createHttpHandler: /rpc and /healthz as one fetch function
+  health.ts                    the /healthz path and response
 ```
 
 `shared/` holds the API and internal factories. `ScheduledUseCase` lives there so another feature can schedule work without importing `posts`. The worker passes `EmailSender`, `SmsSender`, and `from` through `composePosts` and `composeSubscribers`. It registers `SubscriberReminder` and `PublishDuePosts` on the schedule coordinator. `PublishDuePosts` writes the same domain queue as `PublishPost`. It subscribes each handler with `subscribeHandler` from `adapters/queue/`. `PublishPost` calls `CommitPublishedPost` with `InternalUseCase.call()`. A scheduled use case does that inside `registration()`. The handler does not subscribe itself. The app owns `DomainEvents`. `DomainEventPublisher` is the queue port. Imports inside one feature are relative. Other imports use `#data/*`, `#shared/*`, `#features/*`, and the same form for `testing`, `adapters`, `composition`, `config`, and `edge`.
 
 ```bash
 redis-server
+export REDIS_URL=redis://127.0.0.1:6379
 npm run build -w @hexok/app-template
 npm run start -w @hexok/app-template
 ```
@@ -80,9 +84,20 @@ The worker sends mail. Install `resend`, and set `FROM_EMAIL` and `RESEND_API_KE
 npm run start:worker -w @hexok/app-template
 ```
 
+Both processes run `@hexok/preflight` before they do anything else. The first call parses every config, so one run names every variable that is wrong. The second proves that Redis answers. A failure exits with code 1 before the server listens. `GET /healthz` answers `200` while the process runs. It does not check Redis.
+
+`@hexok/maintenance` follows a switch in Redis, under the key `app-template:maintenance`. While it is on, HTTP answers `503` to everything but `/healthz`, and the worker stops its handlers, its schedule, and its webhook sends. Events wait in the queue.
+
+```bash
+npm run maintenance -w @hexok/app-template -- on --message "Back at 10:00"
+npm run maintenance -w @hexok/app-template -- off
+```
+
+`npm run start:maintenance` starts `composition/maintenance-only.ts`, a process that answers the same `503` and needs only `PORT`. Run it in place of HTTP while the application or Redis is stopped.
+
 HTTP and the worker stop on `SIGINT` or `SIGTERM`. HTTP closes its server and stops the session store. Each stops the schedule coordinator, then the queue, then closes Redis. A second signal exits at once.
 
-`REDIS_URL` defaults to `redis://127.0.0.1:6379`. `PORT` defaults to `3000`. HTTP requires `AUTH_TOKEN_SECRETS`, `AUTH_TOKEN_ISSUER`, and `AUTH_TOKEN_AUDIENCE`, and refuses to start without them. `AUTH_SESSION_IDLE_SECONDS` and `AUTH_SESSION_ABSOLUTE_SECONDS` default to 30 minutes and 8 hours. Names and which ones are required are in `.env.example`. Node does not load that file.
+`REDIS_URL` is required. `PORT` defaults to `3000`. HTTP requires `AUTH_TOKEN_SECRETS`, `AUTH_TOKEN_ISSUER`, and `AUTH_TOKEN_AUDIENCE`, and refuses to start without them. `AUTH_SESSION_IDLE_SECONDS` and `AUTH_SESSION_ABSOLUTE_SECONDS` default to 30 minutes and 8 hours. Names and which ones are required are in `.env.example`. Node does not load that file.
 
 The API is RPC. Every call is `POST /rpc/<procedure path>` with the body `{"input": …}`. A success is `{"ok": true, "output": …}`. A TypeScript client imports the contract type and gets typed inputs, outputs, and errors:
 

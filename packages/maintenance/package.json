@@ -1,6 +1,6 @@
 {
   "name": "@hexok/maintenance",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Maintenance mode for hexok applications: a switch port, HTTP handler wrappers, and pausable background work.",
   "type": "module",
   "license": "MIT",

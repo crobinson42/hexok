@@ -1,5 +1,11 @@
 # hexok
 
+## 2.6.1
+
+### Patch Changes
+
+- [#109](https://github.com/crobinson42/hexok/pull/109) [`509adbb`](https://github.com/crobinson42/hexok/commit/509adbba7d012147594daef95242c6e357d48a01) Thanks [@crobinson42](https://github.com/crobinson42)! - The agent docs list `@hexok/preflight` and `@hexok/maintenance`, and `hexok check` treats both as capability packages.
+
 ## 2.6.0
 
 ### Minor Changes

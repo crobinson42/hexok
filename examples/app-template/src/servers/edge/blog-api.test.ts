@@ -1,5 +1,5 @@
-import { MemorySessionStore } from '@hexok/auth';
-import { generateSecret, JoseSessionToken } from '@hexok/auth-jose';
+import { MemorySessionStore, sessionConfig } from '@hexok/auth';
+import { generateSecret, JoseSessionToken, joseConfig } from '@hexok/auth-jose';
 import { sessionKey } from '@hexok/auth-redis';
 import { EmailError, type EmailSender } from '@hexok/email';
 import { type Logger, MemoryLogger, NoopLogger } from '@hexok/logger';
@@ -1962,11 +1962,12 @@ describe.skipIf(!process.env.REDIS_URL)(
     it('login stores the caller in Redis and returns a token that does not name them', async () => {
       const url = process.env.REDIS_URL ?? '';
       const { sessions, store } = createSessions({
-        env: {
+        session: sessionConfig({}),
+        token: joseConfig({
           AUTH_TOKEN_SECRETS: generateSecret(),
           AUTH_TOKEN_ISSUER: 'app-template',
           AUTH_TOKEN_AUDIENCE: 'app-template-api',
-        },
+        }),
         redisUrl: url,
         logger: new NoopLogger(),
       });

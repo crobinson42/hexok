@@ -1,5 +1,11 @@
 # @hexok/queue
 
+## 2.1.2
+
+### Patch Changes
+
+- [#111](https://github.com/amsof/hexok/pull/111) [`bdb5c42`](https://github.com/amsof/hexok/commit/bdb5c428e418eeb237d0ded1fe180e28365f0c2d) Thanks [@crobinson42](https://github.com/crobinson42)! - Point the repository, issue and documentation links at `amsof/hexok` and https://amsof.github.io/hexok/. The old documentation address does not redirect.
+
 ## 2.1.1
 
 ### Patch Changes

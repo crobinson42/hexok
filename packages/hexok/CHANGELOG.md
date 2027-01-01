@@ -1,5 +1,11 @@
 # hexok
 
+## 2.6.3
+
+### Patch Changes
+
+- [#113](https://github.com/amsof/hexok/pull/113) [`3168e3e`](https://github.com/amsof/hexok/commit/3168e3e9f2d7e9d95f4b8df9cd29ee480b99843e) Thanks [@crobinson42](https://github.com/crobinson42)! - The catalog in the agent docs lists `@hexok/oauth-server` and its adapters, and `hexok check` knows it as a capability package.
+
 ## 2.6.2
 
 ### Patch Changes

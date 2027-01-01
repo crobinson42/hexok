@@ -19,7 +19,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@hexok/oauth-server": "^0.0.0"
+    "@hexok/oauth-server": "^0.1.0"
   },
   "peerDependencies": {
     "vitest": "^5"

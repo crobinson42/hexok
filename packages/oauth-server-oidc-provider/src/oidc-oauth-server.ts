@@ -1,4 +1,4 @@
-import { hkdfSync } from 'node:crypto';
+import { createHash, hkdfSync } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   type AccessToken,
@@ -157,7 +157,7 @@ export class OidcOAuthServer extends Adapter(OAuthServer) {
     }
     const [path, limit] = limited;
     const client = networkOf(network.clientIp);
-    const refused = await this.#limit(`oauth:${path}:${client}`, {
+    const refused = await this.#limit(`oauth:${path}`, client, {
       rate: limit,
       perMs: 60_000,
       burst: limit,
@@ -199,7 +199,13 @@ export class OidcOAuthServer extends Adapter(OAuthServer) {
   }
 
   /** The answer to a call over its limit, or null when it may go on. */
-  async #limit(key: string, rule: RateRule): Promise<Response | null> {
+  async #limit(
+    name: string,
+    client: string,
+    rule: RateRule,
+  ): Promise<Response | null> {
+    // The limiter's store sees no address as it is.
+    const key = `${name}:${createHash('sha256').update(client).digest('hex')}`;
     try {
       const decision = await this.#rateLimiter.take(key, rule);
       return decision.ok ? null : tooMany(decision.retryAfterMs);
@@ -328,7 +334,8 @@ export class OidcOAuthServer extends Adapter(OAuthServer) {
     clientIp: string | undefined,
   ): Promise<Response> {
     const refused = await this.#limit(
-      `oauth:register-day:${networkOf(clientIp, 48)}`,
+      'oauth:register-day',
+      networkOf(clientIp, 48),
       REGISTRATIONS,
     );
     if (refused !== null) return refused;

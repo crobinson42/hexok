@@ -599,9 +599,10 @@ describe('sign-in, in memory', () => {
     }
     expect(statuses.indexOf(429)).toBe(60);
 
-    // Its day so far.
+    // Its day so far. The key holds a hash, so that no store sees an address.
+    const site = createHash('sha256').update('2001:db8:0::/48').digest('hex');
     for (let each = 0; each < 1000; each++) {
-      await g.rateLimiter.take('oauth:register-day:2001:db8:0::/48', {
+      await g.rateLimiter.take(`oauth:register-day:${site}`, {
         rate: 1000,
         perMs: 86_400_000,
         burst: 1000,

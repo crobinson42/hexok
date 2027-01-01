@@ -1,11 +1,8 @@
-import {
-  CONNECTION_IDLE_DAYS,
-  type Connection,
-  ConnectionStore,
-} from '@hexok/oauth-server';
+import { type Connection, ConnectionStore } from '@hexok/oauth-server';
 import { Adapter } from 'hexok';
 import type { Collection, Db } from 'mongodb';
 import { type ConnectionDoc, fromDoc, toDoc } from './connection-doc.js';
+import { connectionIndexes } from './indexes.js';
 
 export interface MongoConnectionStoreConfig {
   readonly db: Db;
@@ -26,14 +23,7 @@ export class MongoConnectionStore extends Adapter(ConnectionStore) {
 
   /** Creates the missing indexes. One of them deletes unused connections. */
   override async start(): Promise<void> {
-    await this.#connections.createIndexes([
-      { name: 'connections_user', key: { userId: 1, createdAt: -1 } },
-      {
-        name: 'connections_idle',
-        key: { lastUsedAt: 1 },
-        expireAfterSeconds: CONNECTION_IDLE_DAYS * 24 * 60 * 60,
-      },
-    ]);
+    await this.#connections.createIndexes([...connectionIndexes]);
   }
 
   override async get(id: string): Promise<Connection | null> {

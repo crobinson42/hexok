@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { type OAuthRecord, OAuthRecordStore } from '@hexok/oauth-server';
 import { Adapter } from 'hexok';
 import type { Collection, Db } from 'mongodb';
+import { oauthRecordIndexes } from './indexes.js';
 
 interface OAuthRecordDoc extends OAuthRecord {
   /** SHA-256 of the kind and the record's id, which for a token is the token. */
@@ -29,18 +30,7 @@ export class MongoOAuthRecordStore extends Adapter(OAuthRecordStore) {
 
   /** Creates the missing indexes. One of them deletes expired records. */
   override async start(): Promise<void> {
-    await this.#records.createIndexes([
-      {
-        name: 'oauth_records_grant',
-        key: { grantId: 1, kind: 1 },
-        partialFilterExpression: { grantId: { $exists: true } },
-      },
-      {
-        name: 'oauth_records_expiration',
-        key: { expiresAt: 1 },
-        expireAfterSeconds: 0,
-      },
-    ]);
+    await this.#records.createIndexes([...oauthRecordIndexes]);
   }
 
   override async put(

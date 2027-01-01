@@ -11,7 +11,7 @@ await connections.start();
 await records.start();
 ```
 
-The application owns the client. `start()` creates the collections' indexes when they are missing, and the user needs the `createIndex` right for it. It only creates indexes, so a project with a migration step can call it there instead. Without them, unused connections and expired records stay. It throws when an index with the same name and another definition exists. `stop()` does nothing.
+The application owns the client. `start()` creates the collections' indexes when they are missing, and the user needs the `createIndex` right for it. It only creates indexes, so a project with a migration step can call it there instead. One that keeps its own list of every collection's indexes takes them from `connectionIndexes` and `oauthRecordIndexes`. Without them, unused connections and expired records stay. It throws when an index with the same name and another definition exists. `stop()` does nothing.
 
 | Adapter | Collection | Holds |
 | --- | --- | --- |

@@ -12,12 +12,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/crobinson42/hexok.git",
+    "url": "git+https://github.com/amsof/hexok.git",
     "directory": "packages/preflight"
   },
-  "homepage": "https://crobinson42.github.io/hexok/",
+  "homepage": "https://amsof.github.io/hexok/",
   "bugs": {
-    "url": "https://github.com/crobinson42/hexok/issues"
+    "url": "https://github.com/amsof/hexok/issues"
   },
   "publishConfig": {
     "access": "public"

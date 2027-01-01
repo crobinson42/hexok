@@ -14,7 +14,7 @@ await maintenanceSwitch.turnOn({ message: 'Back at 10:00' });
 await maintenanceSwitch.stop();
 ```
 
-The port and the server wrappers are in the [`@hexok/maintenance` README](https://crobinson42.github.io/hexok/packages/maintenance/).
+The port and the server wrappers are in the [`@hexok/maintenance` README](https://amsof.github.io/hexok/packages/maintenance/).
 
 ## Command
 

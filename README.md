@@ -2,7 +2,7 @@
 
 Hexok is a small TypeScript kit for hexagonal software. You extend a primitive, and the compiler tells you what that primitive still requires. You wire objects together yourself.
 
-Documentation: [crobinson42.github.io/hexok](https://crobinson42.github.io/hexok/).
+Documentation: [amsof.github.io/hexok](https://amsof.github.io/hexok/).
 
 ```bash
 npm i hexok
@@ -16,11 +16,11 @@ The `hexok` npm package ships plain markdown for coding agents at `node_modules/
 This project uses hexok. Before you add, move, or review backend code, or use a `@hexok/*` package, read `node_modules/hexok/agent/hexok.md`.
 ```
 
-`npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in this repository at the installed tag, or from [llms.txt](https://crobinson42.github.io/hexok/llms.txt).
+`npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in this repository at the installed tag, or from [llms.txt](https://amsof.github.io/hexok/llms.txt).
 
 `npx hexok check` reports code that breaks the architecture rules: a file in the wrong directory, an import that crosses a boundary, or I/O outside an adapter. It is optional. Add it to the `lint` script. A project with old violations records them with `--baseline`, and `hexok-check.json` holds exceptions. See [architecture.md](packages/hexok/agent/hexok/architecture.md).
 
-The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add crobinson42/hexok` is optional.
+The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add amsof/hexok` is optional.
 
 ```ts
 import { Adapter, Entity, Errors, Event, EventCatalog, EventHandler, Mapper, Port, Schema, UseCase } from 'hexok'

@@ -613,6 +613,20 @@ describe('sign-in, in memory', () => {
     expect((await g.register(details, '2001:db8:1::7')).status).toBe(201);
   });
 
+  it('answers 503 while a limit cannot be checked, and never rejects', async () => {
+    const g = given(stores());
+    g.rateLimiter.take = async () => {
+      throw new Error('secret detail');
+    };
+    for (const path of ['/oauth/authorize', '/connect/x', '/oauth/register']) {
+      const response = await g.send(new Request(`${origin}${path}`));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('retry-after')).toBe('5');
+    }
+    expect(g.logged).toContain('the OAuth server could not check a limit');
+    expect(JSON.stringify(g.logged)).not.toContain('secret');
+  });
+
   it('shows the error page the app gives it, and logs why', async () => {
     const g = given(stores(), {
       errorPage: (status) => new Response('ours', { status }),

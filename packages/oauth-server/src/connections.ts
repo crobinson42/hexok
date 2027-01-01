@@ -19,9 +19,9 @@ export interface ConnectionsDeps {
   readonly records: OAuthRecordStore;
 }
 
-export interface ConnectionsConfig {
+export interface ConnectionsConfig<Scope extends string = string> {
   /** Every scope an app can be given, in the order to show them. */
-  readonly scopes: readonly string[];
+  readonly scopes: readonly Scope[];
   /**
    * Whether the person may still act, and in `accountId` when there is one.
    * Asked on every use of a token. Return false for a deleted or locked user,
@@ -48,11 +48,11 @@ export type OpenRefusal =
   | 'invalid';
 
 /** One app a person connected, however many times. */
-export interface ConnectedAppSummary {
+export interface ConnectedAppSummary<Scope extends string = string> {
   readonly app: ConnectedApp;
   readonly accountId?: string;
   /** Everything any of its connections may do. */
-  readonly scopes: readonly string[];
+  readonly scopes: readonly Scope[];
   readonly connectedAt: Date;
   readonly lastUsedAt: Date;
 }
@@ -70,15 +70,15 @@ interface Answer {
  * person answers, and whether it may still go on. An OAuth server issues the
  * tokens. Whether a person let an app in, and still does, is answered here.
  */
-export class Connections {
+export class Connections<Scope extends string = string> {
   /** Every scope an app can be given, in the order to show them. */
-  readonly scopes: readonly string[];
+  readonly scopes: readonly Scope[];
   readonly #connections: ConnectionStore;
   readonly #records: OAuthRecordStore;
   readonly #isActive: ConnectionsConfig['isActive'];
   readonly #now: () => number;
 
-  constructor(deps: ConnectionsDeps, config: ConnectionsConfig) {
+  constructor(deps: ConnectionsDeps, config: ConnectionsConfig<Scope>) {
     const { scopes } = config;
     if (scopes.length === 0 || new Set(scopes).size !== scopes.length) {
       throw new RangeError(
@@ -102,11 +102,13 @@ export class Connections {
   // For the consent page and the account page.
 
   /** What an app asks for. Null when the request has expired or was answered. */
-  async getRequest(requestId: string): Promise<ConnectionRequest | null> {
+  async getRequest(
+    requestId: string,
+  ): Promise<ConnectionRequest<Scope> | null> {
     const found = await this.#records.get(REQUEST, requestId);
-    return found === null
-      ? null
-      : (found.payload as unknown as ConnectionRequest);
+    if (found === null) return null;
+    const request = found.payload as unknown as ConnectionRequest;
+    return { ...request, scopes: this.#known(request.scopes) };
   }
 
   /**
@@ -142,7 +144,9 @@ export class Connections {
   }
 
   /** The apps a person connected, one entry for each app and account, the last one first. */
-  async listApps(userId: string): Promise<readonly ConnectedAppSummary[]> {
+  async listApps(
+    userId: string,
+  ): Promise<readonly ConnectedAppSummary<Scope>[]> {
     const groups = new Map<string, Connection[]>();
     for (const each of await this.#connections.listByUser(userId)) {
       const key = JSON.stringify([each.app.clientId, each.accountId ?? null]);
@@ -260,7 +264,7 @@ export class Connections {
    * ended or its person may no longer act. It never holds a scope the app
    * stopped offering.
    */
-  async resolve(connectionId: string): Promise<Connection | null> {
+  async resolve(connectionId: string): Promise<Connection<Scope> | null> {
     const found = await this.#connections.get(connectionId);
     if (found === null) return null;
     const { userId, accountId } = found;
@@ -306,7 +310,7 @@ export class Connections {
   }
 
   /** The scopes still offered, each once, in the configured order. */
-  #known(scopes: readonly string[]): readonly string[] {
+  #known(scopes: readonly string[]): readonly Scope[] {
     return this.scopes.filter((each) => scopes.includes(each));
   }
 }

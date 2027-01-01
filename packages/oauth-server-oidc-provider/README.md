@@ -64,7 +64,7 @@ Each network has its own limits: an IPv4 address, or an IPv6 `/64`. For the limi
 | `/oauth/token` | 1200 |
 | `/oauth/revoke` | 600 |
 
-Claude's and ChatGPT's servers call for all of their users from a few addresses, so the limits on those are high. When the limiter cannot reach its store, `fetch` rejects with its error.
+Claude's and ChatGPT's servers call for all of their users from a few addresses, so the limits on those are high. When the limiter cannot reach its store, the answer is a 503 with `Retry-After`, and the error's name is logged.
 
 ## Behind a proxy
 

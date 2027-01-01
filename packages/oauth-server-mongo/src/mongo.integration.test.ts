@@ -122,4 +122,17 @@ describe.skipIf(url === undefined)('MongoDB', () => {
       { name: 'oauth_records_expiration', expireAfterSeconds: 0 },
     ]);
   });
+
+  // A partial index that a query can't use is easy to make, and then every
+  // refresh reads the whole collection.
+  it('finds what belongs to a connection through its index', async () => {
+    await records();
+    const plan = await db
+      .collection('oauth_records')
+      .find({ kind: 'AccessToken', grantId: 'k1' })
+      .explain('queryPlanner');
+    expect(JSON.stringify(plan.queryPlanner.winningPlan)).toContain(
+      'oauth_records_grant',
+    );
+  });
 });

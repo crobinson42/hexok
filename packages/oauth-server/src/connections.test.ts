@@ -189,9 +189,14 @@ describe('Connections', () => {
   });
 
   it('never gives a scope the app stopped offering', async () => {
-    const { connections, connect, deps, isActive } = given();
+    const { connections, ask, connect, deps, isActive } = given();
     const id = await connect('r1', { userId: 'ada' });
+    await ask('r2');
     const later = new Connections(deps, { scopes: ['people:read'], isActive });
+    const request = await later.getRequest('r2');
+    expect(
+      request?.scopes satisfies readonly 'people:read'[] | undefined,
+    ).toEqual(['people:read']);
     expect((await connections.resolve(id))?.scopes).toEqual([
       'notes:read',
       'people:read',

@@ -112,8 +112,9 @@ A connection is the authority. When it is gone, its tokens stop working on the n
 
 `scopes` lists every scope, in the order to show them. An app that asks for none of them is offered all of them, and the person chooses.
 
+- Pass them `as const`, or from a Zod enum's `options`, and the scopes you get back have those types.
 - A new scope does not reach the apps that are already connected. The person connects again to give it.
-- A scope you remove from the list stops working at once, and stays out of `resolve`, `verify`, and `listApps`. Stored connections need no migration.
+- A scope you remove from the list stops working at once, and stays out of `getRequest`, `resolve`, `verify`, and `listApps`. Stored connections need no migration.
 - Never use a removed name again for something else. A connection that had it gets it back.
 
 ## What the application still has to do

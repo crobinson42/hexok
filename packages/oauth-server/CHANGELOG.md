@@ -1,5 +1,11 @@
 # @hexok/oauth-server
 
+## 0.2.0
+
+### Minor Changes
+
+- [#115](https://github.com/amsof/hexok/pull/115) [`3f9f449`](https://github.com/amsof/hexok/commit/3f9f449d1506cab130f5dee3731b29e3445ecd9e) Thanks [@crobinson42](https://github.com/crobinson42)! - `Connections` keeps the types of your scopes: `getRequest`, `listApps`, and `resolve` return them instead of `string`. `getRequest` also leaves out a scope you stopped offering.
+
 ## 0.1.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@hexok/oauth-server-oidc-provider",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An OAuth 2.1 server for outside apps and MCP clients, on oidc-provider, for the @hexok/oauth-server port.",
   "type": "module",
   "license": "MIT",
@@ -42,14 +42,14 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@hexok/oauth-server": "^0.1.0",
+    "@hexok/oauth-server": "^0.2.0",
     "@hexok/rate-limit": "^0.1.0",
     "hexok": "^2.5.2",
     "oidc-provider": "^9.16.4",
     "srvx": "^1.0.11"
   },
   "devDependencies": {
-    "@hexok/oauth-server-mongo": "^0.1.0",
+    "@hexok/oauth-server-mongo": "^0.2.0",
     "@types/oidc-provider": "^9.16.1",
     "mongodb": "^7.9.0"
   }

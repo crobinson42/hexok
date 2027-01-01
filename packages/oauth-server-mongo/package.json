@@ -1,6 +1,6 @@
 {
   "name": "@hexok/oauth-server-mongo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MongoDB storage for @hexok/oauth-server: connections, tokens, and waiting requests.",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@hexok/oauth-server": "^0.1.0",
+    "@hexok/oauth-server": "^0.2.0",
     "hexok": "^2.5.2"
   },
   "peerDependencies": {

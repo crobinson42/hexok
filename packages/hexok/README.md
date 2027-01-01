@@ -14,12 +14,12 @@ This package ships plain markdown for coding agents at `node_modules/hexok/agent
 This project uses hexok. Before you add, move, or review backend code, or use a `@hexok/*` package, read `node_modules/hexok/agent/hexok.md`.
 ```
 
-`npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in this repository at the installed tag, or from [llms.txt](https://crobinson42.github.io/hexok/llms.txt).
+`npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in this repository at the installed tag, or from [llms.txt](https://amsof.github.io/hexok/llms.txt).
 
 `npx hexok check` checks a project against the rules in `agent/hexok/architecture.md`: where a file goes, what it is called, and what it may import. It prints `path:line  rule  message` for each violation and exits 1. Add it to the `lint` script. A project with old violations runs `npx hexok check --baseline` once and commits `hexok-check-baseline.json`. New violations still fail. It reads the code with the project's own `typescript`. On `typescript` 7, also install `@typescript/typescript6`, which has the API the check uses.
 
 The check is optional and needs no settings. `hexok-check.json` can turn naming and folder rules into warnings (`warn`) and accept a rule break in chosen files with a written reason (`exceptions`). Import direction, I/O libraries, and `execute` as a class field always fail outside an exception. The rules and the file format are in [architecture.md](agent/hexok/architecture.md). A clean run says that files are where they belong and import what they may. It does not say that the design is good.
 
-The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add crobinson42/hexok` is optional.
+The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add amsof/hexok` is optional.
 
 The root [README](../../README.md) shows the shape. Tokens and schemas are arguments of each primitive, so they cannot be forgotten. `execute`, `handle`, and port methods are abstract, so a missing method is a compiler error on the class. `start`, `stop`, `parse`, and `set` are concrete methods you can override.

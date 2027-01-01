@@ -26,7 +26,7 @@ Read [hexok/architecture.md](hexok/architecture.md) before you add, move, rename
 2. Before you write a primitive, read its reference from the Concepts table. Before you use a `@hexok/*` package, read `node_modules/@hexok/<pkg>/README.md`. Both match the installed version.
 3. If the task needs a capability whose package is **not** installed, find it in the catalog. Install the port and its adapter in one command, such as `npm i @hexok/queue @hexok/queue-redis`. Then read the README. Do not invent an API from a package name. Do not import a package that the catalog mentions and the project does not depend on.
 4. Upgrade a port and its adapters together. `npm ls @hexok/<port>` must list one copy. Two copies break `instanceof` and private-member checks.
-5. Without `node_modules` (Yarn PnP): read `packages/hexok/agent/hexok.md` and `packages/<pkg>/README.md` in `github.com/crobinson42/hexok` at the installed tag, or the latest copies listed at `https://crobinson42.github.io/hexok/llms.txt`.
+5. Without `node_modules` (Yarn PnP): read `packages/hexok/agent/hexok.md` and `packages/<pkg>/README.md` in `github.com/amsof/hexok` at the installed tag, or the latest copies listed at `https://amsof.github.io/hexok/llms.txt`.
 
 ## Catalog
 

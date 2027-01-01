@@ -60,7 +60,7 @@ To debug a session, hash its id with `sessionKey(id, keyPrefix)`, then use `HGET
 
 A network can drop a connection without closing it. When Redis does not answer a command for 30 seconds, the connection is replaced, the error is logged, and the unanswered commands are sent again. You do not need to set a timeout.
 
-After a failover, the old primary can stay up as a read-only replica and keep the connection open. This adapter reconnects to the address you gave it when Redis refuses a write, or within 30 seconds when nothing writes. Until then, a session opened through the new primary reads as `ended` here. See [What happens in an outage](https://crobinson42.github.io/hexok/outages/).
+After a failover, the old primary can stay up as a read-only replica and keep the connection open. This adapter reconnects to the address you gave it when Redis refuses a write, or within 30 seconds when nothing writes. Until then, a session opened through the new primary reads as `ended` here. See [What happens in an outage](https://amsof.github.io/hexok/outages/).
 
 ## ACL
 
@@ -103,7 +103,7 @@ const codes = new RedisOneTimeCodes({
 await codes.start();
 ```
 
-The port, the rules, and the refusals are in the [`@hexok/auth` README](https://crobinson42.github.io/hexok/packages/auth/).
+The port, the rules, and the refusals are in the [`@hexok/auth` README](https://amsof.github.io/hexok/packages/auth/).
 
 | Option | Default | Meaning |
 | --- | --- | --- |

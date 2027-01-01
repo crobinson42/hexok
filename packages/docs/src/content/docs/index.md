@@ -11,7 +11,7 @@ Hexok is a small set of classes. Import them from `hexok`. The [Concepts](/hexok
 npm i hexok
 ```
 
-The package is [hexok](https://www.npmjs.com/package/hexok) on npm. The repository is [crobinson42/hexok](https://github.com/crobinson42/hexok) on GitHub. TypeBox 1 schematics install as [@hexok/typebox](https://www.npmjs.com/package/@hexok/typebox).
+The package is [hexok](https://www.npmjs.com/package/hexok) on npm. The repository is [amsof/hexok](https://github.com/amsof/hexok) on GitHub. TypeBox 1 schematics install as [@hexok/typebox](https://www.npmjs.com/package/@hexok/typebox).
 
 Company infrastructure packages are documented on [Packages](/hexok/packages/). [Company infrastructure](/hexok/infrastructure/) says how they sit beside `hexok`.
 
@@ -23,11 +23,11 @@ The `hexok` npm package ships plain markdown for coding agents at `node_modules/
 This project uses hexok. Before you add, move, or review backend code, or use a `@hexok/*` package, read `node_modules/hexok/agent/hexok.md`.
 ```
 
-`npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in the [repository](https://github.com/crobinson42/hexok/tree/main/packages/hexok/agent) at the installed tag, or from [llms.txt](https://crobinson42.github.io/hexok/llms.txt).
+`npx hexok` adds the line. It is safe to run twice. `--dry-run` shows the change, and `--file CLAUDE.md` picks the file. Without `node_modules` (Yarn PnP), read the same files in the [repository](https://github.com/amsof/hexok/tree/main/packages/hexok/agent) at the installed tag, or from [llms.txt](https://amsof.github.io/hexok/llms.txt).
 
-`npx hexok check` reports code that breaks the architecture rules: a file in the wrong directory, an import that crosses a boundary, or I/O outside an adapter. It is optional. Add it to the `lint` script. A project with old violations records them with `--baseline`, and `hexok-check.json` holds exceptions. See [architecture.md](https://github.com/crobinson42/hexok/blob/main/packages/hexok/agent/hexok/architecture.md).
+`npx hexok check` reports code that breaks the architecture rules: a file in the wrong directory, an import that crosses a boundary, or I/O outside an adapter. It is optional. Add it to the `lint` script. A project with old violations records them with `--baseline`, and `hexok-check.json` holds exceptions. See [architecture.md](https://github.com/amsof/hexok/blob/main/packages/hexok/agent/hexok/architecture.md).
 
-The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add crobinson42/hexok` is optional.
+The package also ships one stub skill named `hexok`. It points at the entry file and holds no content of its own. `npx skills add amsof/hexok` is optional.
 
 ## Layers
 

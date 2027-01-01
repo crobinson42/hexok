@@ -27,7 +27,7 @@ npm workspaces with Turbo. Node 24 (`.nvmrc`), ESM only.
 - `packages/<capability>`: a port package, such as `queue`, `broadcast`, `email`, `sms`, `logger`, `quarantine`, `schedule-coordinator`, or `auth`. Published as `@hexok/<capability>`.
 - `packages/<capability>-<vendor>`: the adapter for that port, such as `queue-redis`, `email-resend`, or `auth-redis`.
 - `packages/typebox`: TypeBox to Standard Schema.
-- `packages/docs`: the Astro Starlight site at crobinson42.github.io/hexok. Private.
+- `packages/docs`: the Astro Starlight site at amsof.github.io/hexok. Private.
 - `examples/app-template`: a blog API with HTTP and worker processes on Redis. Private.
 - `examples/extend`: small overrides of primitives. Private.
 

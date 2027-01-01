@@ -9,7 +9,7 @@ const docsRoot = path.resolve(
 const packagesRoot = path.resolve(docsRoot, '..');
 const outDir = path.join(docsRoot, 'src/content/docs/packages');
 const publicRoot = path.join(docsRoot, 'public');
-const siteOrigin = 'https://crobinson42.github.io/hexok';
+const siteOrigin = 'https://amsof.github.io/hexok';
 const check = process.argv.includes('--check');
 
 const packages = await loadPackages();

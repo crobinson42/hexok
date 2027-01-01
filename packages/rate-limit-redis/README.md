@@ -19,7 +19,7 @@ const decision = await limiter.take(`login:${ip}`, {
 await limiter.stop();
 ```
 
-The port, the rule, and the decisions are in the [`@hexok/rate-limit` README](https://crobinson42.github.io/hexok/packages/rate-limit/).
+The port, the rule, and the decisions are in the [`@hexok/rate-limit` README](https://amsof.github.io/hexok/packages/rate-limit/).
 
 ## Options
 
@@ -48,13 +48,13 @@ A limiter sits in front of requests, so no call waits long for Redis. Each call 
 
 During a Redis outage, each call waits up to `commandTimeoutMs` (default 1000) and then rejects with `RateLimitError.Unavailable`. The original error is its `cause`, with the key left out. Set a lower `commandTimeoutMs` when your application wants an instant refusal.
 
-After `Unavailable`, the spend is unknown: Redis can run a command late, after the call gave up. A caller that retries on `Unavailable` can spend twice. The [port README](https://crobinson42.github.io/hexok/packages/rate-limit/) shows the choice between failing closed and failing open.
+After `Unavailable`, the spend is unknown: Redis can run a command late, after the call gave up. A caller that retries on `Unavailable` can spend twice. The [port README](https://amsof.github.io/hexok/packages/rate-limit/) shows the choice between failing closed and failing open.
 
 Every failure of a call is `Unavailable`, a `LifecycleError` such as `NotStarted` included. `RangeError` for a bad rule is the one exception. It is a bug in the caller, so it is thrown as it is.
 
 `state` is `ready` from `start()` until `stop()`, even while Redis is down. Use it to gate traffic, not as a Redis health check. Connection errors reach the `logger`. A key is never logged.
 
-After a failover, the old primary can stay up as a read-only replica and keep the connection open. When Redis refuses a take with `READONLY`, this adapter reconnects to the address you gave it and sends the take again, so it reaches the new primary. See [What happens in an outage](https://crobinson42.github.io/hexok/outages/).
+After a failover, the old primary can stay up as a read-only replica and keep the connection open. When Redis refuses a take with `READONLY`, this adapter reconnects to the address you gave it and sends the take again, so it reaches the new primary. See [What happens in an outage](https://amsof.github.io/hexok/outages/).
 
 ## ACL
 

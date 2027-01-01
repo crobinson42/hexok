@@ -1,0 +1,56 @@
+{
+  "name": "@hexok/oauth-server-oidc-provider",
+  "version": "0.0.0",
+  "description": "An OAuth 2.1 server for outside apps and MCP clients, on oidc-provider, for the @hexok/oauth-server port.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "keywords": [
+    "hexok",
+    "oauth",
+    "mcp",
+    "oidc-provider"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amsof/hexok.git",
+    "directory": "packages/oauth-server-oidc-provider"
+  },
+  "homepage": "https://amsof.github.io/hexok/",
+  "bugs": {
+    "url": "https://github.com/amsof/hexok/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit -p tsconfig.check.json",
+    "lint": "biome check .",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@hexok/oauth-server": "^0.0.0",
+    "@hexok/rate-limit": "^0.1.0",
+    "hexok": "^2.5.2",
+    "oidc-provider": "^9.16.4",
+    "srvx": "^1.0.11"
+  },
+  "devDependencies": {
+    "@hexok/oauth-server-mongo": "^0.0.0",
+    "@types/oidc-provider": "^9.16.1",
+    "mongodb": "^7.9.0"
+  }
+}

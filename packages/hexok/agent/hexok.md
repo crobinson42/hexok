@@ -48,6 +48,7 @@ Each package's README is its docs page. A row's cue says when to propose the ins
 | `@hexok/maintenance` | `@hexok/maintenance-redis` | Answering 503 from every process during a migration, on any HTTP server, and pausing workers. |
 | `@hexok/schedule-coordinator` | `@hexok/schedule-coordinator-redis` | Cron jobs that run once across many instances. |
 | `@hexok/auth` | `@hexok/auth-redis` (sessions, one-time codes), `@hexok/auth-jose` (signed tokens) | Proving a credential and resolving the app's own actor. Sessions, and one-time codes for sign-in without a password. The app owns users, roles, and tenants. |
+| `@hexok/oauth-server` | `@hexok/oauth-server-oidc-provider`, `@hexok/oauth-server-mongo` | Letting outside apps, such as Claude and ChatGPT, use the API or MCP server for a person who approved it. OAuth 2.1, consent, connections. |
 | `@hexok/integration-events` | | An event that another application, deployed on its own, publishes or consumes. |
 | `@hexok/webhooks` | | Outbound webhooks: signing, safe sends, retries over `@hexok/queue`. |
 | `@hexok/ioredis-lifecycle` | | Writing your own Redis adapter. Redis adapters in this catalog already use it. |

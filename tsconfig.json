@@ -32,6 +32,10 @@
     { "path": "packages/auth" },
     { "path": "packages/auth-redis" },
     { "path": "packages/auth-jose" },
+    { "path": "packages/oauth-server" },
+    { "path": "packages/test-oauth-server" },
+    { "path": "packages/oauth-server-mongo" },
+    { "path": "packages/oauth-server-oidc-provider" },
     { "path": "examples/extend" },
     { "path": "examples/app-template" }
   ]

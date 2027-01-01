@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    {
+      "path": "../hexok"
+    },
+    {
+      "path": "../oauth-server"
+    }
+  ],
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
+}

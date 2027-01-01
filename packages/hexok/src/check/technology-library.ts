@@ -16,6 +16,7 @@ export const capabilityPackages: ReadonlySet<string> = new Set([
   '@hexok/maintenance',
   '@hexok/schedule-coordinator',
   '@hexok/auth',
+  '@hexok/oauth-server',
   '@hexok/integration-events',
   '@hexok/webhooks',
 ]);

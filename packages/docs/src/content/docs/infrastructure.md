@@ -1,6 +1,6 @@
 ---
 title: Company infrastructure
-description: Logger, queue, startup checks, maintenance mode, integration events, webhooks, broadcast, email, SMS, schedule, quarantine, and auth packages that apps install beside hexok.
+description: Logger, queue, startup checks, maintenance mode, integration events, webhooks, broadcast, email, SMS, schedule, quarantine, auth, and OAuth server packages that apps install beside hexok.
 ---
 
 `hexok` stays the primitive kit. These packages are company drivers. An application installs the ones it uses. They are not dependencies of `hexok`.
@@ -16,3 +16,5 @@ Each adapter extends `Adapter` with its port. The composition root constructs it
 `@hexok/preflight` has no port. The composition root awaits it before the server listens. See [its page](/hexok/packages/preflight/). `@hexok/maintenance` wraps the HTTP handler and pauses workers, and reads its state through a `MaintenanceSwitch` adapter. See [its page](/hexok/packages/maintenance/).
 
 `@hexok/auth` proves who a call is. Its `Authenticator` port turns a credential into the identity it proves, and `resolving` is the seam where the app turns that identity into its own actor. `Sessions` runs login, logout, and authentication for an app that signs its own users in. `@hexok/auth-redis` stores the sessions and `@hexok/auth-jose` signs the tokens. Only the gateway and the composition root import these packages. Use cases receive the app's actor, so an app can swap to an identity provider without changing a use case. See [its page](/hexok/packages/auth/).
+
+`@hexok/oauth-server` lets outside apps, such as Claude and ChatGPT, use an app's API or MCP server for a person who approved it. `Connections` holds what each person allowed. `@hexok/oauth-server-oidc-provider` is the OAuth server and `@hexok/oauth-server-mongo` the storage. The app keeps its consent page, its scope names, and its own sign-in. See [its page](/hexok/packages/oauth-server/).

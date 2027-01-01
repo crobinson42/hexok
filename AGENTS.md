@@ -24,7 +24,7 @@ Docs state what a package does, requires, and guarantees, and what it leaves to 
 npm workspaces with Turbo. Node 24 (`.nvmrc`), ESM only.
 
 - `packages/hexok`: the core primitives (`Schema`, `Entity`, `Port`, `Adapter`, `Mapper`, `UseCase`, `Event`, `EventCatalog`, `EventHandler`, `Errors`, `Result`). Published as `hexok`. Application services are app code, not a primitive and not a port package. A request for `Service()` on hexok hits the scope gate.
-- `packages/<capability>`: a port package, such as `queue`, `broadcast`, `email`, `sms`, `logger`, `quarantine`, `schedule-coordinator`, or `auth`. Published as `@hexok/<capability>`.
+- `packages/<capability>`: a port package, such as `queue`, `broadcast`, `email`, `sms`, `logger`, `quarantine`, `schedule-coordinator`, `auth`, or `oauth-server`. Published as `@hexok/<capability>`.
 - `packages/<capability>-<vendor>`: the adapter for that port, such as `queue-redis`, `email-resend`, or `auth-redis`.
 - `packages/typebox`: TypeBox to Standard Schema.
 - `packages/docs`: the Astro Starlight site at amsof.github.io/hexok. Private.
@@ -63,11 +63,12 @@ The docs site runs with `npm run dev --workspace=@hexok/docs`.
 
 CI runs `lint`, `type-check`, `test`, and `build` in that order, then `check:pack`. Run all five. `lint` includes `check:agent-docs`.
 
-Files named `*.integration.test.ts` need Redis. They skip when `REDIS_URL` is unset, and they throw when `CI` is set without it. Run them locally with:
+Files named `*.integration.test.ts` need Redis, or MongoDB in the `oauth-server` packages. They skip when `REDIS_URL` or `MONGO_URL` is unset, and they throw when `CI` is set without it. Run them locally with:
 
 ```bash
 docker run --rm -p 6379:6379 redis:7.2
-REDIS_URL=redis://127.0.0.1:6379 npm run test
+docker run --rm -p 27017:27017 mongo:8
+REDIS_URL=redis://127.0.0.1:6379 MONGO_URL=mongodb://127.0.0.1:27017 npm run test
 ```
 
 Files named `failover.integration.test.ts` also need Docker. Each test starts its own primary and replica, because a role belongs to the whole server. They skip when Docker does not answer. Set `REDIS_IMAGE=redis:6.2` to run them on another version.

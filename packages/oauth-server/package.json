@@ -1,0 +1,47 @@
+{
+  "name": "@hexok/oauth-server",
+  "version": "0.0.0",
+  "description": "Let outside apps act for a person: the connections people approve, their scopes, and the OAuth server port.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "keywords": [
+    "hexok",
+    "oauth",
+    "mcp",
+    "consent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amsof/hexok.git",
+    "directory": "packages/oauth-server"
+  },
+  "homepage": "https://amsof.github.io/hexok/",
+  "bugs": {
+    "url": "https://github.com/amsof/hexok/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit -p tsconfig.check.json",
+    "lint": "biome check .",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "hexok": "^2.5.2"
+  }
+}

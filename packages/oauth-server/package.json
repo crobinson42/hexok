@@ -1,6 +1,6 @@
 {
   "name": "@hexok/oauth-server",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Let outside apps act for a person: the connections people approve, their scopes, and the OAuth server port.",
   "type": "module",
   "license": "MIT",

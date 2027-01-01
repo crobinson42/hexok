@@ -1,6 +1,6 @@
 {
   "name": "@hexok/broadcast",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Broadcast port for hexok.",
   "type": "module",
   "license": "MIT",

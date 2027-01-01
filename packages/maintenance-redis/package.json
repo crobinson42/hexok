@@ -1,6 +1,6 @@
 {
   "name": "@hexok/maintenance-redis",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Redis adapter for the hexok MaintenanceSwitch port, with a command to turn it on and off.",
   "type": "module",
   "license": "MIT",

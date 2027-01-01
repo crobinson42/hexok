@@ -1,6 +1,6 @@
 {
   "name": "@hexok/ordered-queue-redis",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Redis adapter for the hexok ordered queue port.",
   "type": "module",
   "license": "MIT",

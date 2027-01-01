@@ -614,7 +614,7 @@ describe('sign-in, in memory', () => {
   });
 
   it('answers 503 while a limit cannot be checked, and never rejects', async () => {
-    const g = given(await make());
+    const g = given(stores());
     g.rateLimiter.take = async () => {
       throw new Error('secret detail');
     };

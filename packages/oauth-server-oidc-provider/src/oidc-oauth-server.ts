@@ -157,12 +157,12 @@ export class OidcOAuthServer extends Adapter(OAuthServer) {
     }
     const [path, limit] = limited;
     const client = networkOf(network.clientIp);
-    const decision = await this.#rateLimiter.take(`oauth:${path}:${client}`, {
+    const refused = await this.#limit(`oauth:${path}:${client}`, {
       rate: limit,
       perMs: 60_000,
       burst: limit,
     });
-    if (!decision.ok) return tooMany(decision.retryAfterMs);
+    if (refused !== null) return refused;
 
     if (path === '/connect') {
       return this.#finish(
@@ -196,6 +196,23 @@ export class OidcOAuthServer extends Adapter(OAuthServer) {
     }
     searchParams.set('scope', this.#scopesToAsk(searchParams.get('scope')));
     return this.#ask(request, `${pathname}?${searchParams}`);
+  }
+
+  /** The answer to a call over its limit, or null when it may go on. */
+  async #limit(key: string, rule: RateRule): Promise<Response | null> {
+    try {
+      const decision = await this.#rateLimiter.take(key, rule);
+      return decision.ok ? null : tooMany(decision.retryAfterMs);
+    } catch (error) {
+      // Anyone can call these addresses, so without a count nobody gets in.
+      this.#logger.error('the OAuth server could not check a limit', {
+        name: error instanceof Error ? error.name : 'unknown',
+      });
+      return new Response('Try again in a moment', {
+        status: 503,
+        headers: { 'retry-after': '5' },
+      });
+    }
   }
 
   /**
@@ -310,11 +327,11 @@ export class OidcOAuthServer extends Adapter(OAuthServer) {
     pathname: string,
     clientIp: string | undefined,
   ): Promise<Response> {
-    const decision = await this.#rateLimiter.take(
+    const refused = await this.#limit(
       `oauth:register-day:${networkOf(clientIp, 48)}`,
       REGISTRATIONS,
     );
-    if (!decision.ok) return tooMany(decision.retryAfterMs);
+    if (refused !== null) return refused;
     const body = await bodyWithin(request, MAX_DETAILS_BYTES);
     if (body === null) return tooLarge();
     const details = jsonObject(body.toString());

@@ -1,0 +1,55 @@
+{
+  "name": "@hexok/catch-up",
+  "version": "0.0.0",
+  "description": "Repairs copies of data that missed an event: reads what changed since a checkpoint, and sets aside what fails.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "keywords": [
+    "hexok",
+    "projection",
+    "read-model",
+    "checkpoint"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amsof/hexok.git",
+    "directory": "packages/catch-up"
+  },
+  "homepage": "https://amsof.github.io/hexok/",
+  "bugs": {
+    "url": "https://github.com/amsof/hexok/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js",
+      "default": "./dist/testing/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit -p tsconfig.check.json",
+    "lint": "biome check .",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "hexok": "^2.2.9"
+  },
+  "devDependencies": {
+    "@hexok/opensearch": "^0.0.0"
+  }
+}

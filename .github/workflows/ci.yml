@@ -44,6 +44,36 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
+      REDIS62_URL: redis://127.0.0.1:6380
+      MONGO_URL: mongodb://127.0.0.1:27017
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: corepack enable
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run type-check
+      # The job below runs these two.
+      - run: npm run test -- --filter='!@hexok/opensearch' --filter='!@hexok/catch-up'
+      - run: npm run build
+      - run: npm run check:pack
+
+  # Apart from the others: two search servers slow a runner down, and the Redis
+  # tests measure time.
+  opensearch:
+    name: Test on OpenSearch
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
       opensearch:
         image: opensearchproject/opensearch:3.6.0
         ports:
@@ -73,9 +103,6 @@ jobs:
           --health-timeout 5s
           --health-retries 24
     env:
-      REDIS_URL: redis://127.0.0.1:6379
-      REDIS62_URL: redis://127.0.0.1:6380
-      MONGO_URL: mongodb://127.0.0.1:27017
       OPENSEARCH_URL: http://127.0.0.1:9200
       OPENSEARCH2_URL: http://127.0.0.1:9201
     steps:
@@ -88,8 +115,4 @@ jobs:
 
       - run: corepack enable
       - run: npm ci
-      - run: npm run lint
-      - run: npm run type-check
-      - run: npm run test
-      - run: npm run build
-      - run: npm run check:pack
+      - run: npm run test -- --filter=@hexok/opensearch --filter=@hexok/catch-up

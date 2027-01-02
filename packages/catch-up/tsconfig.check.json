@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false
+  },
+  "references": [
+    {
+      "path": "../hexok"
+    },
+    {
+      "path": "../opensearch"
+    }
+  ],
+  "exclude": []
+}

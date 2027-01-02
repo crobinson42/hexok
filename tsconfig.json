@@ -36,6 +36,8 @@
     { "path": "packages/test-oauth-server" },
     { "path": "packages/oauth-server-mongo" },
     { "path": "packages/oauth-server-oidc-provider" },
+    { "path": "packages/opensearch" },
+    { "path": "packages/catch-up" },
     { "path": "examples/extend" },
     { "path": "examples/app-template" }
   ]

@@ -60,6 +60,59 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run type-check
-      - run: npm run test
+      # The job below runs these two.
+      - run: npm run test -- --filter='!@hexok/opensearch' --filter='!@hexok/catch-up'
       - run: npm run build
       - run: npm run check:pack
+
+  # Apart from the others: two search servers slow a runner down, and the Redis
+  # tests measure time.
+  opensearch:
+    name: Test on OpenSearch
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      opensearch:
+        image: opensearchproject/opensearch:3.6.0
+        ports:
+          - 9200:9200
+        env:
+          discovery.type: single-node
+          DISABLE_SECURITY_PLUGIN: "true"
+          DISABLE_INSTALL_DEMO_CONFIG: "true"
+          OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+        options: >-
+          --health-cmd "curl -sf http://127.0.0.1:9200/_cluster/health"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+      opensearch2:
+        image: opensearchproject/opensearch:2.19.8
+        ports:
+          - 9201:9200
+        env:
+          discovery.type: single-node
+          DISABLE_SECURITY_PLUGIN: "true"
+          DISABLE_INSTALL_DEMO_CONFIG: "true"
+          OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+        options: >-
+          --health-cmd "curl -sf http://127.0.0.1:9200/_cluster/health"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    env:
+      OPENSEARCH_URL: http://127.0.0.1:9200
+      OPENSEARCH2_URL: http://127.0.0.1:9201
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: corepack enable
+      - run: npm ci
+      - run: npm run test -- --filter=@hexok/opensearch --filter=@hexok/catch-up

@@ -63,12 +63,13 @@ The docs site runs with `npm run dev --workspace=@hexok/docs`.
 
 CI runs `lint`, `type-check`, `test`, and `build` in that order, then `check:pack`. Run all five. `lint` includes `check:agent-docs`.
 
-Files named `*.integration.test.ts` need Redis, or MongoDB in the `oauth-server` packages. They skip when `REDIS_URL` or `MONGO_URL` is unset, and they throw when `CI` is set without it. Run them locally with:
+Files named `*.integration.test.ts` need Redis, MongoDB in the `oauth-server` packages, or OpenSearch in `opensearch`. They skip when `REDIS_URL`, `MONGO_URL`, or `OPENSEARCH_URL` is unset, and they throw when `CI` is set without it. `OPENSEARCH2_URL` is a second server, on version 2.19. Run them locally with:
 
 ```bash
 docker run --rm -p 6379:6379 redis:7.2
 docker run --rm -p 27017:27017 mongo:8
-REDIS_URL=redis://127.0.0.1:6379 MONGO_URL=mongodb://127.0.0.1:27017 npm run test
+docker run --rm -p 9200:9200 -e discovery.type=single-node -e DISABLE_SECURITY_PLUGIN=true -e DISABLE_INSTALL_DEMO_CONFIG=true opensearchproject/opensearch:3.6.0
+REDIS_URL=redis://127.0.0.1:6379 MONGO_URL=mongodb://127.0.0.1:27017 OPENSEARCH_URL=http://127.0.0.1:9200 npm run test
 ```
 
 Files named `failover.integration.test.ts` also need Docker. Each test starts its own primary and replica, because a role belongs to the whole server. They skip when Docker does not answer. Set `REDIS_IMAGE=redis:6.2` to run them on another version.

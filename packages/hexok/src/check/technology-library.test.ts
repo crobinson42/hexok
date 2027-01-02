@@ -13,8 +13,11 @@ describe('isTechnologyLibrary', () => {
     );
     const catalog = [...entry.matchAll(/^\| `(@hexok\/[a-z-]+)` \|/gm)]
       .map(([, name]) => name)
-      // It is for adapters only.
-      .filter((name) => name !== '@hexok/ioredis-lifecycle');
+      // These are for adapters only.
+      .filter(
+        (name) =>
+          name !== '@hexok/ioredis-lifecycle' && name !== '@hexok/opensearch',
+      );
 
     expect([...capabilityPackages].sort()).toEqual(catalog.sort());
   });
@@ -26,6 +29,7 @@ describe('isTechnologyLibrary', () => {
     ['fs/promises', true],
     ['@hexok/queue-redis', true],
     ['@hexok/ioredis-lifecycle', true],
+    ['@hexok/opensearch', true],
     ['@hexok/queue', false],
     ['@hexok/email/testing', false],
     ['node:crypto', false],

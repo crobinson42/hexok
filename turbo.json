@@ -8,7 +8,15 @@
     "test": {
       "dependsOn": ["^build"],
       "outputs": [],
-      "env": ["CI", "REDIS_URL", "REDIS62_URL", "REDIS_IMAGE", "MONGO_URL"]
+      "env": [
+        "CI",
+        "REDIS_URL",
+        "REDIS62_URL",
+        "REDIS_IMAGE",
+        "MONGO_URL",
+        "OPENSEARCH_URL",
+        "OPENSEARCH2_URL"
+      ]
     },
     "type-check": {
       "dependsOn": ["^build"],

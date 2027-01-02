@@ -44,10 +44,40 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      opensearch:
+        image: opensearchproject/opensearch:3.6.0
+        ports:
+          - 9200:9200
+        env:
+          discovery.type: single-node
+          DISABLE_SECURITY_PLUGIN: "true"
+          DISABLE_INSTALL_DEMO_CONFIG: "true"
+          OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+        options: >-
+          --health-cmd "curl -sf http://127.0.0.1:9200/_cluster/health"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+      opensearch2:
+        image: opensearchproject/opensearch:2.19.8
+        ports:
+          - 9201:9200
+        env:
+          discovery.type: single-node
+          DISABLE_SECURITY_PLUGIN: "true"
+          DISABLE_INSTALL_DEMO_CONFIG: "true"
+          OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+        options: >-
+          --health-cmd "curl -sf http://127.0.0.1:9200/_cluster/health"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
     env:
       REDIS_URL: redis://127.0.0.1:6379
       REDIS62_URL: redis://127.0.0.1:6380
       MONGO_URL: mongodb://127.0.0.1:27017
+      OPENSEARCH_URL: http://127.0.0.1:9200
+      OPENSEARCH2_URL: http://127.0.0.1:9201
     steps:
       - uses: actions/checkout@v6
 

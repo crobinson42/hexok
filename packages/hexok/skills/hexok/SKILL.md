@@ -1,6 +1,6 @@
 ---
 name: hexok
-description: "Use when a project depends on hexok (hexagonal TypeScript): adding or changing a user story, entity, schema, use case, port, adapter, event, event handler, gateway, or background worker. Triggers: hexok, @hexok, UseCase, Entity, Port, Adapter, EventCatalog, EventHandler, Errors, typebox, queue, ordered-queue, broadcast, email, sms, logger, quarantine, schedule-coordinator, auth, oauth-server, integration-events, webhooks, ioredis-lifecycle, rate-limit, preflight, maintenance."
+description: "Use when a project depends on hexok (hexagonal TypeScript): adding or changing a user story, entity, schema, use case, port, adapter, event, event handler, gateway, or background worker. Triggers: hexok, @hexok, UseCase, Entity, Port, Adapter, EventCatalog, EventHandler, Errors, typebox, queue, ordered-queue, broadcast, email, sms, logger, quarantine, schedule-coordinator, auth, oauth-server, opensearch, integration-events, webhooks, ioredis-lifecycle, rate-limit, preflight, maintenance."
 ---
 
 # hexok

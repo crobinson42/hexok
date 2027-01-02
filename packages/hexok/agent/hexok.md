@@ -51,6 +51,7 @@ Each package's README is its docs page. A row's cue says when to propose the ins
 | `@hexok/oauth-server` | `@hexok/oauth-server-oidc-provider`, `@hexok/oauth-server-mongo` | Letting outside apps, such as Claude and ChatGPT, use the API or MCP server for a person who approved it. OAuth 2.1, consent, connections. |
 | `@hexok/integration-events` | | An event that another application, deployed on its own, publishes or consumes. |
 | `@hexok/webhooks` | | Outbound webhooks: signing, safe sends, retries over `@hexok/queue`. |
+| `@hexok/opensearch` | | Writing your own search adapter on OpenSearch: copies of rows kept right, an index for each shape. |
 | `@hexok/ioredis-lifecycle` | | Writing your own Redis adapter. Redis adapters in this catalog already use it. |
 
 ## Concepts
